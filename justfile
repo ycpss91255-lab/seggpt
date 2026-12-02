@@ -9,7 +9,7 @@ deploy-quant-build-rust:
     bash {{tools}}/build-rust.sh
 
 deploy-quant-image implementation:
-    workspace=$(bash {{tools}}/workspace.sh); mkdir -p "$workspace/output/i44/binaries";         docker build --target "{{implementation}}-runtime"         --build-context "binaries=$workspace/output/i44/binaries"         -t "seggpt-i44-{{implementation}}:local" -f {{tools}}/docker/Dockerfile .
+    bash {{tools}}/build-image.sh "{{implementation}}"
 
 deploy-quant-inventory:
     bash {{tools}}/inventory.sh
