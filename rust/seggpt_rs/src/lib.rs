@@ -106,3 +106,39 @@ pub fn normalize_pairs(target: &[u8], refs: &[Vec<u8>], masks: &[Vec<u8>]) -> (V
     }
     (images, labels)
 }
+
+pub fn denormalize(prediction: &[f32]) -> Vec<u8> {
+    let plane = prediction.len() / 3;
+    prediction
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let channel = index / plane;
+            ((value * STD[channel] + MEAN[channel]) * 255.0).clamp(0.0, 255.0) as u8
+        })
+        .collect()
+}
+
+pub fn postprocess(
+    prediction: &[f32],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<u8> {
+    let rgb = denormalize(prediction);
+    let plane = width * height;
+    let scale_x = width as f32 / out_width as f32;
+    let scale_y = height as f32 / out_height as f32;
+    let mut mask = Vec::with_capacity(out_width * out_height);
+    for y in 0..out_height {
+        let row = ((y as f32 * scale_y) as usize).min(height - 1) * width;
+        for x in 0..out_width {
+            let index = row + ((x as f32 * scale_x) as usize).min(width - 1);
+            let sum = u16::from(rgb[index]) + u16::from(rgb[index + plane])
+                + u16::from(rgb[index + 2 * plane]);
+            mask.push(if sum > 255 { 255 } else { 0 });
+        }
+    }
+    mask
+}
