@@ -11,6 +11,9 @@ def cuda_session(factory, path, n=1):
         # 大型 sweep 避免 arena 以二次方倍增，以及 cuDNN exhaustive 搜尋的暫存。
         options.update(arena_extend_strategy="kSameAsRequested",
                        cudnn_conv_algo_search="HEURISTIC")
+    if n == 8:
+        # 在 16 GiB 驗證 GPU 預留空間給 CUDA context 與 cuDNN。
+        options.update(cudnn_conv_use_max_workspace="0", gpu_mem_limit=str(15 * 1024**3))
     session = factory(str(path), providers=[
         ("CUDAExecutionProvider", options), "CPUExecutionProvider",
     ])
