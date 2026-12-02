@@ -19,3 +19,16 @@ expected_path="/ws/$relative"
 [[ "$direct" == *"-w \"$expected_path\""* ]] || { echo "容器 checkout 路徑錯誤：$direct"; exit 1; }
 [[ "$direct" == *"PYTHONPATH=$expected_path/src:$expected_path/tools/onnx_export"* ]]
 [[ "$direct" != *i35-pytest* ]]
+
+mkdir -p "$scratch/data/testset"
+for relative_checkout in src .worktree/checkout; do
+    checkout="$scratch/$relative_checkout"
+    mkdir -p "$checkout/tools/spike"
+    cp "$source_dir/justfile" "$checkout/tools/spike/justfile"
+    container=$(env -u SEGGPT_WORKSPACE just --justfile "$checkout/tools/spike/justfile" --evaluate i35_container)
+    expected_path="/ws/$relative_checkout"
+    [[ "$container" == *"-v \"$scratch:/ws\" -w \"$expected_path\""* ]] || {
+        echo "工作區或容器 checkout 路徑錯誤：$container"
+        exit 1
+    }
+done
