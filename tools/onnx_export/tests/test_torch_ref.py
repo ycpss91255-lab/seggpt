@@ -33,3 +33,13 @@ def test_captured_raw_prediction_reconstructs_backend_mask(tmp_path, monkeypatch
     assert result.dtype == np.bool_
     assert result.any() and not result.all()
     np.testing.assert_array_equal(postprocess(pred, target.shape), result)
+
+
+def test_fp32_reference_disables_cudnn_tf32(monkeypatch):
+    from torch_ref import configure_reference_precision
+
+    monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", True)
+    configure_reference_precision("fp32")
+    assert not torch.backends.cudnn.allow_tf32
+    configure_reference_precision("tf32")
+    assert torch.backends.cudnn.allow_tf32
