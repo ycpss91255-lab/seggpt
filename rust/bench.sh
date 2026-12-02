@@ -29,7 +29,11 @@ container_path() {
 rust_inside=$(container_path "$rust")
 onnx_inside=$(container_path "$onnx")
 : "${SEGGPT_TRT10_LIB_DIR:?需要容器內 TensorRT 10 函式庫目錄}"
-mkdir "$workspace/$out_name"
+if [[ "${SEGGPT_BENCH_RESUME:-0}" == 1 ]]; then
+    test -d "$workspace/$out_name"
+else
+    mkdir "$workspace/$out_name"
+fi
 
 container=(docker run --rm -v "$workspace:/ws" --device /dev/dxg
     -v /usr/lib/wsl:/usr/lib/wsl:ro -e SEGGPT_WORKSPACE=/ws
@@ -37,7 +41,7 @@ container=(docker run --rm -v "$workspace:/ws" --device /dev/dxg
     -e XDG_CACHE_HOME=/ws/.cache -e LD_LIBRARY_PATH=/usr/lib/wsl/lib
     -e "PYTHONPATH=$onnx_inside/src:$onnx_inside/tools/onnx_export"
     -e SEGGPT_TRT10_LIB_DIR seggpt-rust-spike:local)
-python_entry='import os, runpy, sys; from pathlib import Path; import common; common.OUTPUT = Path(os.environ["ROUND_OUTPUT"]); module = sys.argv.pop(1); runpy.run_module(module, run_name="__main__")'
+python_entry="$rust_inside/../tools/rust_compare/bench_reference.py"
 
 measure() {
     local variant=$1 round_output=$2 sweep_n=${3:-} busy
@@ -50,12 +54,11 @@ measure() {
     fi
     case "$variant" in
         torch-*)
-            command=(env "SEGGPT_PRECISION=${variant#torch-}" "ROUND_OUTPUT=$round_output"
-                python -c "$python_entry" torch_ref)
+            command=(env "SEGGPT_PRECISION=${variant#torch-}" 
+                python "$python_entry" torch_ref "$round_output")
             ;;
         ort-py)
-            command=(env "ROUND_OUTPUT=$round_output" bash
-                "$onnx_inside/tools/onnx_export/ort-env.sh" -c "$python_entry" ort_py)
+            command=(bash "$onnx_inside/tools/onnx_export/ort-env.sh" "$python_entry" ort_py "$round_output")
             ;;
         rust-*)
             command=(bash "$rust_inside/ort-env.sh" /ws/.cache/issue36-target/release/seggpt_rs
@@ -72,10 +75,16 @@ while read -r -a order; do
     round_output="/ws/$out_name/round-$round"
     mkdir -p "$workspace/$out_name/round-$round"
     for variant in "${order[@]}"; do
+        variant_dir="$workspace/$out_name/round-$round/$variant"
+        if [[ "${SEGGPT_BENCH_RESUME:-0}" == 1 && -d "$variant_dir" ]] &&
+            [[ $(find "$variant_dir" -mindepth 2 -maxdepth 2 -name latency.json | wc -l) == 40 ]]; then
+            printf '保留已完成的第 %s 輪，%s\n' "$round" "$variant"
+            continue
+        fi
         printf '第 %s 輪，%s\n' "$round" "$variant"
         {
             measure "$variant" "$round_output"
             for n in 1 2 4 8; do measure "$variant" "$round_output" "$n"; done
-        } 2>&1 | tee "$workspace/$out_name/round-$round/$variant.log"
+        } 2>&1 | tee -a "$workspace/$out_name/round-$round/$variant.log"
     done
 done < <(plan)
