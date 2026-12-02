@@ -8,7 +8,7 @@
 | --- | ---: | ---: |
 | Docker 本機映像大小（`docker image inspect` 的 Size） | 12.249 GB | 6.149 GB |
 | Docker 回報的壓縮內容大小（`docker image ls`，四捨五入） | 4.29 GB | 2.37 GB |
-| Python／Rust 套件或 crate | 134 套件 | 26 crate（含本體，25 依賴） |
+| 語言套件盤點（範圍不同，不可直接比值） | 134 個 pip 可見套件，含 Conda 工具與遷移依賴 | 26 個唯一 normal crate，含本體與 25 個依賴，排除 dev/build |
 
 兩個大小分別衡量上游含 Conda 的 runtime 與手工裁切的 runtime，無法用來推算等效最小映像的大小差距。模型權重與影像以相同的 workspace 掛載提供。Python 使用上游 PyTorch CUDA runtime，保留其 Conda 環境和隨附套件。Rust 映像以 Ubuntu 24.04 為底，包含已 strip 的執行檔及推論所需的共享函式庫，TensorRT engine 建置資源限定本次 GPU 的 Linux sm_120 與 PTX。
 
@@ -23,7 +23,7 @@
 | TensorRT 10 函式庫與 engine 建置資源 | — | 1.21 |
 | 應用程式、設定、量測入口與上游其他小層 | <0.001 | 0.001 |
 
-`docker history` 的圖層大小與 `docker image inspect` 的本機映像大小是不同欄位，分別照 Docker 回報列出。Python 需要 PyTorch/ATen、CUDA 12.8 和 cuDNN 9.7.1。Rust 需要 ORT、CUDA 13、cuDNN 9、TensorRT 10.16.1.11 和 Ubuntu 的 C/C++ runtime。兩邊都使用 WSL 掛載提供的 GPU 驅動。Rust crate 以 `cargo tree --edges normal` 的唯一名稱及版本計數，排除 dev/build 依賴。Python 計數涵蓋 pip 可見的上游 runtime 與遷移依賴。
+`docker history` 的圖層大小與 `docker image inspect` 的本機映像大小是不同欄位，分別照 Docker 回報列出。Python 需要 PyTorch/ATen、CUDA 12.8 和 cuDNN 9.7.1。Rust 需要 ORT、CUDA 13、cuDNN 9、TensorRT 10.16.1.11 和 Ubuntu 的 C/C++ runtime。兩邊都使用 WSL 掛載提供的 GPU 驅動。Rust crate 以 `cargo tree --edges normal` 的唯一名稱及版本計數，排除 dev/build 依賴。Python 計數是整個映像內 pip 可見的套件，包含 Conda 工具，未單獨計算推論依賴閉包。這列的兩個數字均未加上 apt/dpkg 系統套件或原生函式庫。
 
 指令為 `just deploy-quant-build-rust`、`just deploy-quant-image python`、`just deploy-quant-image rust` 和 `just deploy-quant-inventory`。產物為 `output/i44/{python,rust}-image.json`、`{python,rust}-layers.jsonl`、`pip-list.json`、`cargo-tree.txt`、`python-native-versions.txt` 和 `*-native-libraries.txt`。
 
