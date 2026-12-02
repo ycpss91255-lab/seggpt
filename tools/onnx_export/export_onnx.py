@@ -1,6 +1,8 @@
 """匯出固定 prompt 數的推論圖。"""
 import argparse
 
+from torch.onnx import symbolic_helper, symbolic_opset11
+
 from torch_model import ROOT, backend, torch
 
 OUTPUT = ROOT / "output"
@@ -24,6 +26,44 @@ class Inference(torch.nn.Module):
         return self.model.unpatchify(pred)[0:1, :, self.side:, :]
 
 
+def export_index_put(graph, data, indices, values, accumulate):
+    # SegGPT 以二維布林索引將同一個 type token 指派給多個 prompt。
+    # 預設 legacy exporter 的 ScatterND 不會廣播這組更新值。
+    masks = (symbolic_helper._unpack_list(indices)
+             if symbolic_helper._is_packed_list(indices) else [indices])
+    if len(masks) != 1:
+        return symbolic_opset11.index_put(graph, data, indices, values, accumulate)
+    mask = masks[0]
+    token_shape = symbolic_helper._get_tensor_sizes(values)
+    data_shape = symbolic_helper._get_tensor_sizes(data)
+    if (
+        not symbolic_helper._parse_arg(accumulate, "b")
+        and symbolic_helper._is_bool(mask)
+        and symbolic_helper._get_tensor_rank(mask) == 2
+        and data_shape is not None
+        and len(data_shape) == 4
+        and token_shape is not None
+        and len(token_shape) == 1
+        and data_shape[2:] == [1, token_shape[0]]
+    ):
+        selector = symbolic_helper._unsqueeze_helper(graph, mask, [2, 3])
+        return graph.op("Where", selector, values, data)
+
+    return symbolic_opset11.index_put(graph, data, indices, values, accumulate)
+
+
+def export_graph(model, inputs, path):
+    opset = 17
+    operator = "aten::index_put"
+    torch.onnx.register_custom_op_symbolic(operator, export_index_put, opset)
+    try:
+        with torch.no_grad():
+            torch.onnx.export(model, inputs, str(path), input_names=["images", "masks"],
+                              output_names=["pred"], dynamo=False, opset_version=opset)
+    finally:
+        torch.onnx.unregister_custom_op_symbolic(operator, opset)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--n", type=int, choices=(1, 2, 4, 8), required=True)
@@ -34,10 +74,7 @@ def main():
     path = OUTPUT / "onnx" / f"seggpt_n{n}.onnx"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".partial.onnx")
-    with torch.no_grad():
-        torch.onnx.export(model, (torch.zeros(shape), torch.zeros(shape)), str(temporary),
-                          input_names=["images", "masks"], output_names=["pred"],
-                          dynamo=False, opset_version=17)
+    export_graph(model, (torch.zeros(shape), torch.zeros(shape)), temporary)
     temporary.replace(path)
     print(f"已匯出 {path}")
 
