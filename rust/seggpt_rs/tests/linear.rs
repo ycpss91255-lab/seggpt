@@ -23,3 +23,9 @@ fn opencv_linear_matches_each_byte() {
         );
     }
 }
+
+#[test]
+fn linear_rejects_widths_without_full_simd_rows() {
+    let unsupported = std::panic::catch_unwind(|| resize_linear(&[0; 12], 2, 2, 5, 3));
+    assert!(unsupported.is_err(), "未對齊的輸出寬度須拒絕");
+}
