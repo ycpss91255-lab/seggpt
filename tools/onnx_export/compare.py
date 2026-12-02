@@ -171,7 +171,8 @@ def markdown(results, groups, sweep, errors, rust_output):
                      f"{'通過' if row['hmbb_pass'] else '未通過'} > 0.9 門檻。")
 
     lines += ["", "## Prompt 數量 sweep", "",
-              "ORT N≥4 的 CUDA arena 按配置需求擴展，cuDNN 使用 HEURISTIC。",
+              "ORT N≥4 的 CUDA arena 按配置需求擴展，cuDNN 使用 HEURISTIC。"
+              "N=8 配置 15 GiB arena 上限並關閉 cuDNN 最大 workspace。",
               "",
               "| N | 變體 | session | 端到端 | raw 最大絕對差 |",
               "|---:|---|---:|---:|---:|"]
