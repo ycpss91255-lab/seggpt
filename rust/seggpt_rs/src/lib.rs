@@ -37,7 +37,10 @@ pub fn resize_linear(
     out_width: usize,
     out_height: usize,
 ) -> Vec<u8> {
-    assert!(out_width != 0 && out_width.is_multiple_of(16), "RGB 輸出寬度需對齊 SIMD");
+    assert!(
+        out_width != 0 && out_width.is_multiple_of(16),
+        "RGB 輸出寬度需對齊 SIMD"
+    );
     let mut output = vec![0; out_width * out_height * 3];
     let sample = |x, y, channel| i32::from(rgb[(y * width + x) * 3 + channel]);
     if width == out_width * 2 && height == out_height * 2 {

@@ -13,7 +13,10 @@ fn tensorrt_executes_at_least_one_partition() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(result.status.success(), "TensorRT session 或推論失敗：{stderr}");
+    assert!(
+        result.status.success(),
+        "TensorRT session 或推論失敗：{stderr}"
+    );
     assert!(
         stderr.contains("session.disable_cpu_ep_fallback: 1"),
         "ORT session 未禁止 CPU EP fallback"

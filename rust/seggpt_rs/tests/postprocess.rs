@@ -4,9 +4,16 @@ use serde_json::Value;
 #[test]
 fn golden_records_opencv_dispatch_and_torch_version() {
     let fixture: Value = serde_json::from_str(include_str!("fixtures/golden.json")).unwrap();
-    for key in ["opencv_version", "opencv_build", "opencv_cpu_features", "torch_version"] {
+    for key in [
+        "opencv_version",
+        "opencv_build",
+        "opencv_cpu_features",
+        "torch_version",
+    ] {
         assert!(
-            fixture["metadata"][key].as_str().is_some_and(|s| !s.is_empty()),
+            fixture["metadata"][key]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
             "golden 缺少 {key}"
         );
     }
