@@ -54,7 +54,7 @@ measure() {
     fi
     case "$variant" in
         torch-*)
-            command=(env "SEGGPT_PRECISION=${variant#torch-}" 
+            command=(env "SEGGPT_PRECISION=${variant#torch-}"
                 python "$python_entry" torch_ref "$round_output")
             ;;
         ort-py)
