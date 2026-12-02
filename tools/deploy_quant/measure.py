@@ -14,13 +14,15 @@ def rss_bytes(pid):
     return int(pages) * os.sysconf("SC_PAGE_SIZE")
 
 
-def measure(command, timeout=900):
+def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=None):
     start = time.monotonic()
     deadline = start + timeout
     peak = 0
     buffer = b""
     phase = "IDLE"
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+    gpu_peak = None
+    next_gpu_sample = 0
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as child:
         try:
             with selectors.DefaultSelector() as events:
                 events.register(child.stdout, selectors.EVENT_READ)
@@ -29,12 +31,17 @@ def measure(command, timeout=900):
                     if remaining <= 0:
                         raise TimeoutError(f"等待 {phase} 逾時")
                     if phase == "DONE":
-                        peak = max(peak, rss_bytes(child.pid))
+                        peak = max(peak, rss_bytes(pid))
+                        if sample_gpu and time.monotonic() >= next_gpu_sample:
+                            value = sample_gpu()
+                            if value is not None:
+                                gpu_peak = max(value, gpu_peak or 0)
+                            next_gpu_sample = time.monotonic() + 0.05
                     if not events.select(min(0.01, remaining)):
                         continue
                     output = os.read(child.stdout.fileno(), 65536)
                     if not output:
-                        raise RuntimeError(f"程序在 {phase} 前結束，狀態 {child.wait()}")
+                        raise RuntimeError(f"程序在 {phase} 前結束，狀態 {child.poll()}")
                     buffer += output
                     while b"\n" in buffer:
                         line, buffer = buffer.split(b"\n", 1)
@@ -43,7 +50,10 @@ def measure(command, timeout=900):
                             continue
                         now = time.monotonic()
                         if phase == "IDLE":
-                            idle = rss_bytes(child.pid)
+                            pid = resolve_pid() if resolve_pid else child.pid
+                            idle = rss_bytes(pid)
+                            gpu_idle = sample_gpu() if sample_gpu else None
+                            idle_pause = time.monotonic() - now
                             child.stdin.write(b"RUN\n")
                             child.stdin.flush()
                             phase = "INFER"
@@ -52,7 +62,11 @@ def measure(command, timeout=900):
                             phase = "DONE"
                         else:
                             finished = now
-                            peak = max(peak, rss_bytes(child.pid))
+                            peak = max(peak, rss_bytes(pid))
+                            if sample_gpu:
+                                value = sample_gpu()
+                                if value is not None:
+                                    gpu_peak = max(value, gpu_peak or 0)
                             child.stdin.write(b"EXIT\n")
                             child.stdin.flush()
                             phase = "EXIT"
@@ -64,10 +78,12 @@ def measure(command, timeout=900):
             if child.poll() is None:
                 child.kill()
     return {
-        "first_inference_seconds": finished - start,
+        "first_inference_seconds": finished - start - idle_pause,
         "inference_seconds": finished - infer_start,
         "process_seconds": time.monotonic() - start,
         "idle_rss_bytes": idle,
+        "idle_gpu_mib": gpu_idle,
+        "inference_peak_gpu_mib": gpu_peak,
         "inference_peak_rss_bytes": peak,
     }
 
