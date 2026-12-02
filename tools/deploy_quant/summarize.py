@@ -51,11 +51,12 @@ def summarize(out):
         rows.append(dict(metric=metric, python=python, rust=rust, command=command,
                          artifact=artifact))
 
-    def image(implementation):
+    def image(implementation, baseline):
         raw = data(out, f"{implementation}-image.json")
-        return f"{raw[0]['Size'] / 1e9:.3f} GB" if raw else "缺測"
+        return f"{raw[0]['Size'] / 1e9:.3f} GB（{baseline}）" if raw else "缺測"
 
-    row("映像大小", image("python"), image("rust"), "just deploy-quant-inventory",
+    row("映像大小（基線不對等）", image("python", "上游 PyTorch／Conda"),
+        image("rust", "Ubuntu／手選函式庫"), "just deploy-quant-inventory",
         "{python,rust}-{image.json,layers.jsonl}")
     pip = read(out, "pip-list.json")
     crates = read(out, "cargo-tree.txt")
