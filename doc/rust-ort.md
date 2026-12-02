@@ -20,7 +20,25 @@ just rust compare
 
 使用 `seggpt-rust-spike:local`。第一次執行 Cargo 時，容器會在 workspace 的 `.cache/rustup` 快取 Rust 1.92.0。ORT 動態函式庫由 `rust/ort-env.sh` 從容器的 `/opt/ort` 環境載入。
 
-TensorRT EP 需要 `libnvinfer.so.10`。若已把 CUDA 13 版 TensorRT 10 函式庫安裝到 workspace cache，可在 `just rust run tensorrt` 或 `just rust sweep tensorrt` 前加上 `SEGGPT_TRT10_LIB_DIR=/ws/.cache/trt10/tensorrt_libs`。
+TensorRT EP 需要 `libnvinfer.so.10`。已驗證 CUDA 13 的 TensorRT 10.16.1.11 可從 [NVIDIA 套件索引](https://pypi.nvidia.com/tensorrt-cu13-libs/) 安裝。以下指令在 workspace 根目錄執行，套件與 engine 分別存入 `.cache/trt10` 與 `.cache/trt`。
+
+```sh
+docker run --rm -v "$PWD:/ws" --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro \
+  seggpt-rust-spike:local env TMPDIR=/ws/.cache /opt/ort/bin/python -m pip install \
+  --index-url https://pypi.nvidia.com --only-binary=:all: --no-deps --no-cache-dir \
+  --target /ws/.cache/trt10 'tensorrt-cu13-libs==10.16.1.11'
+export SEGGPT_TRT10_LIB_DIR=/ws/.cache/trt10/tensorrt_libs
+just rust test-tensorrt
+just rust run tensorrt
+just rust sweep tensorrt
+```
+
+`test-tensorrt` 讀取 ORT profile，確認至少一個節點實際在 TensorRT 執行。若要記錄各 provider 的執行分布，可單獨執行下方指令。將 N 換成 1、2、4、8 各跑一次。正式延遲則使用已建好的 engine，並關閉 profiling。
+
+```sh
+ORT_LOG=info SEGGPT_ORT_PROFILE_PREFIX=/ws/output/rust-tensorrt/ort \
+  just rust run tensorrt --sweep --n 4 --output /ws/.cache/trt-probe
+```
 
 從 #35 取得 `data/testset`、`output/onnx/seggpt_n{1,2,4,8}.onnx`、`output/torch-fp32`、`output/torch-tf32` 以及現有的 `output/ort-py`。請依序在同一張 GPU 執行各 EP 與 sweep。可用 `just rust sweep cuda 4` 單獨量測 N=4，並將日誌保存為 `sweep-n4.log`。TensorRT 若發生錯誤，保留 `output/rust-tensorrt/run.log` 或對應的 sweep 日誌。
 
