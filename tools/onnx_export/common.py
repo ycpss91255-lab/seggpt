@@ -74,6 +74,16 @@ def inputs(target, refs, masks):
 
 
 
+def postprocess(pred, shape):
+    rgb = np.clip((pred[0] * STD[:, None, None] + MEAN[:, None, None]) * 255,
+                  0, 255).astype(np.uint8)
+    height, width = rgb.shape[1:]
+    y, x = (np.minimum((np.arange(size, dtype=np.float32) *
+                        (np.float32(src) / np.float32(size))).astype(np.intp), src - 1)
+            for size, src in zip(shape[:2], (height, width)))
+    return rgb.sum(axis=0)[y[:, None], x] > 255
+
+
 def save_result(directory, case, mask, pred, latency):
     path = directory / case["id"]
     write_png(path / "mask.png", mask.astype(np.uint8) * 255)
