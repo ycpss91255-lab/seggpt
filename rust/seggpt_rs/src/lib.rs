@@ -8,7 +8,7 @@ struct LinearTaps {
 }
 
 fn linear_taps(input: usize, output: usize, horizontal: bool) -> Vec<LinearTaps> {
-    let scale = input as f64 / output as f64;
+    let scale = (output as f64 / input as f64).recip();
     let clamp = |index: isize| index.clamp(0, input as isize - 1) as usize;
     (0..output)
         .map(|position| {
@@ -29,6 +29,7 @@ fn linear_taps(input: usize, output: usize, horizontal: bool) -> Vec<LinearTaps>
         .collect()
 }
 
+/// 重現 OpenCV 的 RGB SIMD 線性縮放，輸出寬度需為 16 的非零倍數。
 pub fn resize_linear(
     rgb: &[u8],
     width: usize,
@@ -36,6 +37,7 @@ pub fn resize_linear(
     out_width: usize,
     out_height: usize,
 ) -> Vec<u8> {
+    assert!(out_width != 0 && out_width.is_multiple_of(16), "RGB 輸出寬度需對齊 SIMD");
     let mut output = vec![0; out_width * out_height * 3];
     let sample = |x, y, channel| i32::from(rgb[(y * width + x) * 3 + channel]);
     if width == out_width * 2 && height == out_height * 2 {
