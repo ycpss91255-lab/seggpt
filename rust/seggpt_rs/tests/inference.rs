@@ -15,7 +15,10 @@ fn cuda_n1_writes_prediction_mask_and_ten_samples() {
     let target = image::open("/ws/data/testset/davis/bike-packing/00034.png").unwrap();
     assert_eq!(mask.dimensions(), (target.width(), target.height()));
     assert!(mask.as_raw().iter().all(|&v| v == 0 || v == 255));
-    assert_eq!(fs::metadata(case.join("pred.f32")).unwrap().len(), 4 * 3 * 448 * 448);
+    assert_eq!(
+        fs::metadata(case.join("pred.f32")).unwrap().len(),
+        4 * 3 * 448 * 448
+    );
     let timings: serde_json::Value =
         serde_json::from_slice(&fs::read(case.join("latency.json")).unwrap()).unwrap();
     for key in ["session_ms", "end_to_end_ms"] {

@@ -11,6 +11,9 @@ fn concatenation_and_normalization_match_float_bits() {
     let (images, labels) = normalize_pairs(&target, &refs, &masks);
     for (actual, key) in [(images, "images"), (labels, "labels")] {
         let expected: Vec<u32> = serde_json::from_value(case[key].clone()).unwrap();
-        assert_eq!(actual.into_iter().map(f32::to_bits).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            actual.into_iter().map(f32::to_bits).collect::<Vec<_>>(),
+            expected
+        );
     }
 }

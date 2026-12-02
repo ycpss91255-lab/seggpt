@@ -56,8 +56,7 @@ pub fn resize_linear(
         for (pixel, x) in row.chunks_exact_mut(3).zip(&columns) {
             for (channel, value) in pixel.iter_mut().enumerate() {
                 let horizontal = |row| {
-                    sample(x.first, row, channel) * x.low
-                        + sample(x.second, row, channel) * x.high
+                    sample(x.first, row, channel) * x.low + sample(x.second, row, channel) * x.high
                 };
                 // OpenCV 先分別量化兩列，再加總並四捨五入。
                 let low = ((horizontal(y.first) >> 4) * y.low) >> 16;
@@ -135,7 +134,8 @@ pub fn postprocess(
         let row = ((y as f32 * scale_y) as usize).min(height - 1) * width;
         for x in 0..out_width {
             let index = row + ((x as f32 * scale_x) as usize).min(width - 1);
-            let sum = u16::from(rgb[index]) + u16::from(rgb[index + plane])
+            let sum = u16::from(rgb[index])
+                + u16::from(rgb[index + plane])
                 + u16::from(rgb[index + 2 * plane]);
             mask.push(if sum > 255 { 255 } else { 0 });
         }

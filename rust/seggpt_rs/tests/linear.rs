@@ -9,7 +9,13 @@ fn opencv_linear_matches_each_byte() {
         let pixels: Vec<u8> = serde_json::from_value(case["pixels"].clone()).unwrap();
         let expected: Vec<u8> = serde_json::from_value(case["expected"].clone()).unwrap();
         assert_eq!(
-            resize_linear(&pixels, dim("width"), dim("height"), dim("out_width"), dim("out_height")),
+            resize_linear(
+                &pixels,
+                dim("width"),
+                dim("height"),
+                dim("out_width"),
+                dim("out_height")
+            ),
             expected,
             "來源尺寸 {}×{}",
             dim("width"),

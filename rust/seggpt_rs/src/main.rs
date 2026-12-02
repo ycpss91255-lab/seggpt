@@ -18,7 +18,9 @@ struct Case {
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
-    value[key].as_str().ok_or_else(|| format!("{key} 必須是字串").into())
+    value[key]
+        .as_str()
+        .ok_or_else(|| format!("{key} 必須是字串").into())
 }
 
 impl Case {
@@ -34,7 +36,11 @@ impl Case {
                 Ok((rgb, mask))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { id: field(value, "id")?.into(), target, refs })
+        Ok(Self {
+            id: field(value, "id")?.into(),
+            target,
+            refs,
+        })
     }
 }
 
@@ -49,17 +55,37 @@ struct Prepared {
 impl Prepared {
     fn new(case: &Case) -> Self {
         let resize_rgb = |rgb: &RgbImage| {
-            resize_linear(rgb.as_raw(), rgb.width() as usize, rgb.height() as usize, SIDE, SIDE)
+            resize_linear(
+                rgb.as_raw(),
+                rgb.width() as usize,
+                rgb.height() as usize,
+                SIDE,
+                SIDE,
+            )
         };
         let target = resize_rgb(&case.target);
-        let (refs, masks): (Vec<_>, Vec<_>) = case.refs.iter().map(|(rgb, mask)| {
-            let mask = resize_mask(
-                mask.as_raw(), mask.width() as usize, mask.height() as usize, SIDE, SIDE,
-            );
-            (resize_rgb(rgb), mask)
-        }).unzip();
+        let (refs, masks): (Vec<_>, Vec<_>) = case
+            .refs
+            .iter()
+            .map(|(rgb, mask)| {
+                let mask = resize_mask(
+                    mask.as_raw(),
+                    mask.width() as usize,
+                    mask.height() as usize,
+                    SIDE,
+                    SIDE,
+                );
+                (resize_rgb(rgb), mask)
+            })
+            .unzip();
         let (images, labels) = normalize_pairs(&target, &refs, &masks);
-        Self { target, refs, masks, images, labels }
+        Self {
+            target,
+            refs,
+            masks,
+            images,
+            labels,
+        }
     }
 
     fn dump(&self, out: &Path) -> Result<()> {
@@ -84,7 +110,11 @@ fn write_f32(path: &Path, values: &[f32]) -> Result<()> {
     Ok(())
 }
 
-fn create_session(environment: &ort::environment::Environment, provider: &str, n: usize) -> Result<Session> {
+fn create_session(
+    environment: &ort::environment::Environment,
+    provider: &str,
+    n: usize,
+) -> Result<Session> {
     let cuda = ep::CUDA::default()
         .with_tf32(provider == "cuda-tf32")
         .build()
@@ -141,7 +171,13 @@ fn run_case(session: &mut Session, case: &Case, out: &Path, dump: bool) -> Resul
         }
         if iteration + 1 == WARMUP + SAMPLES {
             fs::create_dir_all(out)?;
-            image::save_buffer(out.join("mask.png"), &mask, width, height, image::ColorType::L8)?;
+            image::save_buffer(
+                out.join("mask.png"),
+                &mask,
+                width,
+                height,
+                image::ColorType::L8,
+            )?;
             write_f32(&out.join("pred.f32"), pred)?;
             if dump {
                 prepared.dump(out)?;
@@ -154,7 +190,6 @@ fn run_case(session: &mut Session, case: &Case, out: &Path, dump: bool) -> Resul
     }
     Ok(())
 }
-
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -180,7 +215,10 @@ fn main() -> Result<()> {
         _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt，或使用 --dump-preproc".into()),
     }
     let out = out.unwrap_or_else(|| {
-        PathBuf::from(format!("/ws/output/rust-{}", provider.as_deref().unwrap_or("preproc")))
+        PathBuf::from(format!(
+            "/ws/output/rust-{}",
+            provider.as_deref().unwrap_or("preproc")
+        ))
     });
     let data = Path::new("/ws/data/testset");
     let mut cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
@@ -193,20 +231,24 @@ fn main() -> Result<()> {
     if sweep {
         let first = &cases[0];
         let reference = first["refs"].get(0).ok_or("延遲 sweep 需要一組 prompt")?;
-        cases = [1, 2, 4, 8].map(|n| {
-            json!({
-                "id": format!("sweep-n{n}"),
-                "target": first["target"],
-                "refs": vec![reference; n],
+        cases = [1, 2, 4, 8]
+            .map(|n| {
+                json!({
+                    "id": format!("sweep-n{n}"),
+                    "target": first["target"],
+                    "refs": vec![reference; n],
+                })
             })
-        }).into();
+            .into();
     }
 
     if let Some(provider) = provider {
         let environment = ort::init().build()?;
         for n in [1, 2, 4, 8] {
-            let mut group = cases.iter().filter(|case| case["refs"].as_array()
-                .is_some_and(|refs| refs.len() == n)).peekable();
+            let mut group = cases
+                .iter()
+                .filter(|case| case["refs"].as_array().is_some_and(|refs| refs.len() == n))
+                .peekable();
             if group.peek().is_none() {
                 continue;
             }
