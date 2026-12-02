@@ -131,6 +131,7 @@ fn create_session(
     environment: &ort::environment::Environment,
     provider: &str,
     n: usize,
+    profile: Option<&Path>,
 ) -> Result<Session> {
     let providers = if provider == "tensorrt" {
         let cache = "/ws/.cache/trt";
@@ -138,6 +139,7 @@ fn create_session(
         vec![
             ep::TensorRT::default()
                 .with_fp16(false)
+                .with_detailed_build_log(profile.is_some())
                 .with_engine_cache(true)
                 .with_engine_cache_path(cache)
                 .with_engine_cache_prefix(format!("seggpt_n{n}"))
@@ -151,7 +153,17 @@ fn create_session(
             .error_on_failure()]
     };
     let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
-    let session = Session::builder(environment)?
+    let mut builder = Session::builder(environment)?;
+    if let Some(profile) = profile {
+        let mut prefix = profile.as_os_str().to_os_string();
+        prefix.push(format!("-n{n}"));
+        builder = builder
+            .with_profiling(PathBuf::from(prefix))
+            .map_err(|error| error.to_string())?
+            .with_log_level(ort::logging::LogLevel::Info)
+            .map_err(|error| error.to_string())?;
+    }
+    let session = builder
         .with_execution_providers(providers)
         .map_err(|error| format!("{provider} N={n}: {error}"))?
         .commit_from_file(path)
@@ -273,6 +285,7 @@ fn main() -> Result<()> {
 
     if let Some(provider) = provider {
         let environment = ort::init().build()?;
+        let profile = std::env::var_os("SEGGPT_ORT_PROFILE_PREFIX").map(PathBuf::from);
         for n in PROMPT_COUNTS {
             let mut group = cases
                 .iter()
@@ -281,10 +294,13 @@ fn main() -> Result<()> {
             if group.peek().is_none() {
                 continue;
             }
-            let mut session = create_session(&environment, &provider, n)?;
+            let mut session = create_session(&environment, &provider, n, profile.as_deref())?;
             for value in group {
                 let case = Case::load(data, value)?;
                 run_case(&mut session, &case, &out.join(&case.id), dump)?;
+            }
+            if profile.is_some() {
+                println!("ORT profile {}", session.end_profiling()?);
             }
         }
     } else {
