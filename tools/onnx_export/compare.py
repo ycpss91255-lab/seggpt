@@ -1,5 +1,7 @@
 """產生逐案例驗收資料與延遲摘要。"""
+import argparse
 import json
+from pathlib import Path
 from statistics import median
 
 import cv2
@@ -76,14 +78,19 @@ def read_result(path):
     return mask, pred, latency
 
 
-def summarize_case(case):
+def result_path(variant, case_id, rust_output):
+    root = rust_output if rust_output is not None and variant.startswith("rust-") else OUTPUT
+    return root / variant / case_id
+
+
+def summarize_case(case, rust_output=None):
     name = case["id"]
     gt = read_image(DATA / case["gt"], False) > 0
     expected = resized(*load(case))
     base = read_result(OUTPUT / "torch-fp32" / name)
     result = {"n": len(case["refs"]), "variants": {}}
     for variant in VARIANTS:
-        path = OUTPUT / variant / name
+        path = result_path(variant, name, rust_output)
         observed = read_result(path)
         if observed is None:
             continue
@@ -136,10 +143,11 @@ def aggregate(results):
     return groups
 
 
-def markdown(results, groups, sweep, errors):
+def markdown(results, groups, sweep, errors, rust_output):
     lines = ["# SegGPT Rust 推論 spike 實驗摘要", "",
              "各組延遲以該組所有案例的計時樣本取中位數，單位為 ms。"
              "每案例 warmup 3 次，計時 10 次。hmbb 的 GT IoU 沿用 repo 的尺寸對齊做法。",
+             f"Rust 結果讀自 `{rust_output}`。",
              "", "## DAVIS 與 hmbb", "",
              "| N | 變體 | 案例 | 最低像素一致率 | 一致率達標 | 平均對 FP32 IoU | "
              "平均對 GT IoU | raw 最大絕對差 | raw 平均絕對差 | 前處理完全一致 | session | 端到端 |",
@@ -193,17 +201,23 @@ def markdown(results, groups, sweep, errors):
 
 
 def main():
-    results = {case["id"]: summarize_case(case) for case in cases()}
-    sweep_results = {case["id"]: summarize_case(case) for case in cases(sweep=True)}
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rust-output-root", type=Path, default=OUTPUT)
+    rust_output = parser.parse_args().rust_output_root
+    results = {case["id"]: summarize_case(case, rust_output) for case in cases()}
+    sweep_results = {case["id"]: summarize_case(case, rust_output) for case in cases(sweep=True)}
     groups = aggregate(results)
     sweep = aggregate(sweep_results)
     errors = {str(path.relative_to(OUTPUT)): path.read_text(errors="replace")
               for path in sorted(OUTPUT.glob("*/error*.log"))}
+    if rust_output != OUTPUT:
+        errors.update({str(path.relative_to(rust_output)): path.read_text(errors="replace")
+                       for path in sorted(rust_output.glob("rust-*/error*.log"))})
     directory = OUTPUT / "compare"
     write_json(directory / "summary.json", {"cases": results, "groups": groups,
                                             "sweep_cases": sweep_results, "sweep": sweep,
-                                            "errors": errors})
-    (directory / "summary.md").write_text(markdown(results, groups, sweep, errors))
+                                            "errors": errors, "rust_output_root": str(rust_output)})
+    (directory / "summary.md").write_text(markdown(results, groups, sweep, errors, rust_output))
 
 
 if __name__ == "__main__":
