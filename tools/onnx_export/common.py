@@ -1,12 +1,18 @@
 """共用測試資料格式與 NumPy 前後處理。"""
 import json
+import os
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+def workspace_root(checkout):
+    configured = os.environ.get("SEGGPT_WORKSPACE")
+    return Path(configured).resolve() if configured else checkout.parents[1]
+
+
 CHECKOUT = Path(__file__).resolve().parents[2]
-ROOT = CHECKOUT.parents[1]
+ROOT = workspace_root(CHECKOUT)
 DATA = ROOT / "data/testset"
 OUTPUT = ROOT / "output"
 SIDE = 448

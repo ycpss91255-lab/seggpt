@@ -5,10 +5,7 @@ from types import ModuleType
 
 import torch
 
-from pathlib import Path
-
-CHECKOUT = Path(__file__).resolve().parents[2]
-ROOT = CHECKOUT.parents[1]
+from common import CHECKOUT, ROOT
 
 os.environ["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
 

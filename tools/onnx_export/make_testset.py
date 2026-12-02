@@ -1,11 +1,12 @@
 """只解壓並轉換測試用的 DAVIS 幀。"""
 import json
-from pathlib import Path
 from zipfile import ZipFile
 
 import cv2
 import numpy as np
 from PIL import Image
+
+from common import CHECKOUT, ROOT
 
 def write_png(path, image):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,10 +71,8 @@ def build_testset(archive, assets, output):
 
 
 def main():
-    checkout = Path(__file__).resolve().parents[2]
-    workspace = checkout.parents[1]
-    entries = build_testset(workspace / "data/davis/DAVIS-2017-trainval-480p.zip",
-                            checkout / "test/assets", workspace / "data/testset")
+    entries = build_testset(ROOT / "data/davis/DAVIS-2017-trainval-480p.zip",
+                            CHECKOUT / "test/assets", ROOT / "data/testset")
     print(f"已產生 {len(entries)} 個案例")
 
 
