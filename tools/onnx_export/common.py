@@ -6,9 +6,20 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+
 def workspace_root(checkout):
     configured = os.environ.get("SEGGPT_WORKSPACE")
-    return Path(configured).resolve() if configured else checkout.parents[1]
+    if configured:
+        return Path(configured).resolve()
+
+    checkout = checkout.resolve()
+    for directory in (checkout, *checkout.parents):
+        if (directory / "data/testset").is_dir():
+            return directory
+
+    raise RuntimeError(
+        f"找不到工作區。請設定 SEGGPT_WORKSPACE，或在 {checkout} 或其上層建立 data/testset。"
+    )
 
 
 CHECKOUT = Path(__file__).resolve().parents[2]
