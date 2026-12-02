@@ -1,0 +1,363 @@
+use image::{GrayImage, RgbImage};
+use ort::{ep, session::Session, value::TensorRef};
+use seggpt_rs::{normalize_pairs, postprocess, resize_linear, resize_mask};
+use serde_json::{json, Value};
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const SIDE: usize = 448;
+const PROMPT_COUNTS: [usize; 4] = [1, 2, 4, 8];
+
+struct Case {
+    id: String,
+    target: RgbImage,
+    refs: Vec<(RgbImage, GrayImage)>,
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value[key]
+        .as_str()
+        .ok_or_else(|| format!("{key} 必須是字串").into())
+}
+
+impl Case {
+    fn load(data: &Path, value: &Value) -> Result<Self> {
+        let target = image::open(data.join(field(value, "target")?))?.into_rgb8();
+        let refs = value["refs"]
+            .as_array()
+            .ok_or("refs 必須是陣列")?
+            .iter()
+            .map(|reference| {
+                let rgb = image::open(data.join(field(reference, "image")?))?.into_rgb8();
+                let mask = image::open(data.join(field(reference, "mask")?))?.into_luma8();
+                Ok((rgb, mask))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            id: field(value, "id")?.into(),
+            target,
+            refs,
+        })
+    }
+}
+
+struct Prepared {
+    target: Vec<u8>,
+    refs: Vec<Vec<u8>>,
+    masks: Vec<Vec<u8>>,
+    images: Vec<f32>,
+    labels: Vec<f32>,
+}
+
+impl Prepared {
+    fn new(case: &Case) -> Self {
+        let resize_rgb = |rgb: &RgbImage| {
+            resize_linear(
+                rgb.as_raw(),
+                rgb.width() as usize,
+                rgb.height() as usize,
+                SIDE,
+                SIDE,
+            )
+        };
+        let target = resize_rgb(&case.target);
+        let (refs, masks): (Vec<_>, Vec<_>) = case
+            .refs
+            .iter()
+            .map(|(rgb, mask)| {
+                let mask = resize_mask(
+                    mask.as_raw(),
+                    mask.width() as usize,
+                    mask.height() as usize,
+                    SIDE,
+                    SIDE,
+                );
+                (resize_rgb(rgb), mask)
+            })
+            .unzip();
+        let (images, labels) = normalize_pairs(&target, &refs, &masks);
+        Self {
+            target,
+            refs,
+            masks,
+            images,
+            labels,
+        }
+    }
+
+    fn dump(&self, out: &Path) -> Result<()> {
+        fs::create_dir_all(out)?;
+        fs::write(out.join("target.rgb"), &self.target)?;
+        for (i, (reference, mask)) in self.refs.iter().zip(&self.masks).enumerate() {
+            fs::write(out.join(format!("ref-{i}.rgb")), reference)?;
+            fs::write(out.join(format!("mask-{i}.u8")), mask)?;
+        }
+        write_f32(&out.join("images.f32"), &self.images)?;
+        write_f32(&out.join("masks.f32"), &self.labels)?;
+        Ok(())
+    }
+}
+
+fn write_f32(path: &Path, values: &[f32]) -> Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    for value in values {
+        file.write_all(&value.to_le_bytes())?;
+    }
+    file.flush()?;
+    Ok(())
+}
+
+fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
+    let mut cuda = ep::CUDA::default().with_tf32(tf32);
+    // 與 #35 的大型 sweep 使用相同的分配策略及 cuDNN 搜尋設定。
+    if n >= 4 {
+        cuda = cuda
+            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic);
+    }
+    if n == 8 {
+        cuda = cuda
+            .with_conv_max_workspace(false)
+            .with_memory_limit(15 * 1024 * 1024 * 1024);
+    }
+    cuda
+}
+
+fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static str, ep::TensorRT) {
+    let fp16 = provider == "tensorrt-fp16";
+    let cache = if fp16 {
+        "/ws/.cache/trt-fp16"
+    } else {
+        "/ws/.cache/trt"
+    };
+    let options = ep::TensorRT::default()
+        .with_fp16(fp16)
+        .with_detailed_build_log(detailed_log)
+        .with_engine_cache(true)
+        .with_engine_cache_path(cache)
+        .with_engine_cache_prefix(format!("seggpt_n{n}"));
+    (cache, options)
+}
+
+fn create_session(
+    environment: &ort::environment::Environment,
+    provider: &str,
+    n: usize,
+    profile: Option<&Path>,
+) -> Result<Session> {
+    let providers = if matches!(provider, "tensorrt" | "tensorrt-fp16") {
+        let (cache, options) = tensorrt_provider(provider, n, profile.is_some());
+        fs::create_dir_all(cache)?;
+        vec![
+            options.build().error_on_failure(),
+            ep::CUDA::default()
+                .with_tf32(false)
+                .build()
+                .error_on_failure(),
+        ]
+    } else {
+        vec![cuda_provider(provider == "cuda-tf32", n)
+            .build()
+            .error_on_failure()]
+    };
+    let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
+    let mut builder = Session::builder(environment)?
+        .with_config_entry("session.disable_cpu_ep_fallback", "1")
+        .map_err(|error| error.to_string())?;
+    if let Some(profile) = profile {
+        let mut prefix = profile.as_os_str().to_os_string();
+        prefix.push(format!("-n{n}"));
+        builder = builder
+            .with_profiling(PathBuf::from(prefix))
+            .map_err(|error| error.to_string())?
+            .with_log_level(ort::logging::LogLevel::Info)
+            .map_err(|error| error.to_string())?;
+    }
+    let session = builder
+        .with_execution_providers(providers)
+        .map_err(|error| format!("{provider} N={n}: {error}"))?
+        .commit_from_file(path)
+        .map_err(|error| format!("{provider} N={n}: {error}"))?;
+    Ok(session)
+}
+
+fn run_case(session: &mut Session, case: &Case, out: &Path, dump: bool) -> Result<()> {
+    const WARMUP: usize = 3;
+    const SAMPLES: usize = 10;
+    let shape = [case.refs.len(), 3, 2 * SIDE, SIDE];
+    let mut session_ms = Vec::with_capacity(SAMPLES);
+    let mut end_to_end_ms = Vec::with_capacity(SAMPLES);
+    let (width, height) = case.target.dimensions();
+    println!("執行 {}", case.id);
+    for iteration in 0..WARMUP + SAMPLES {
+        let start = Instant::now();
+        let prepared = Prepared::new(case);
+        let images = TensorRef::from_array_view((shape, prepared.images.as_slice()))?;
+        let masks = TensorRef::from_array_view((shape, prepared.labels.as_slice()))?;
+        let run = Instant::now();
+        let outputs = session.run(ort::inputs!["images" => images, "masks" => masks])?;
+        let elapsed = run.elapsed().as_secs_f64() * 1000.0;
+        let (pred_shape, pred) = outputs["pred"].try_extract_tensor::<f32>()?;
+        if &pred_shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
+            return Err(format!("pred 尺寸異常：{pred_shape:?}").into());
+        }
+        let mask = postprocess(pred, SIDE, SIDE, width as usize, height as usize);
+        if iteration >= WARMUP {
+            session_ms.push(elapsed);
+            end_to_end_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        if iteration + 1 == WARMUP + SAMPLES {
+            fs::create_dir_all(out)?;
+            image::save_buffer(
+                out.join("mask.png"),
+                &mask,
+                width,
+                height,
+                image::ColorType::L8,
+            )?;
+            write_f32(&out.join("pred.f32"), pred)?;
+            if dump {
+                prepared.dump(out)?;
+            }
+            serde_json::to_writer_pretty(
+                File::create(out.join("latency.json"))?,
+                &json!({"session_ms": session_ms, "end_to_end_ms": end_to_end_ms}),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let mut dump = false;
+    let mut out = None;
+    let mut provider = None;
+    let mut case_id = None;
+    let mut prompt_count = None;
+    let mut sweep = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dump-preproc" => dump = true,
+            "--output" => out = Some(PathBuf::from(args.next().ok_or("--output 需要路徑")?)),
+            "--ep" => provider = Some(args.next().ok_or("--ep 需要執行提供者")?),
+            "--case" => case_id = Some(args.next().ok_or("--case 需要案例 ID")?),
+            "--n" => {
+                let n = args.next().ok_or("--n 需要 prompt 數量")?.parse()?;
+                if !PROMPT_COUNTS.contains(&n) {
+                    return Err("--n 必須為 1、2、4 或 8".into());
+                }
+                prompt_count = Some(n);
+            }
+            "--sweep" => sweep = true,
+            _ => return Err(format!("不支援的參數 {arg}").into()),
+        }
+    }
+    match provider.as_deref() {
+        Some("tensorrt" | "tensorrt-fp16") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
+        Some("cuda" | "cuda-tf32") => {}
+        None if dump => {}
+        _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt|tensorrt-fp16，或使用 --dump-preproc".into()),
+    }
+    let out = out.unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "/ws/output/rust-{}",
+            provider.as_deref().unwrap_or("preproc")
+        ))
+    });
+    let data = Path::new("/ws/data/testset");
+    let mut cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
+    if let Some(id) = case_id {
+        cases.retain(|case| case["id"] == id);
+    }
+    if cases.is_empty() {
+        return Err("找不到測試案例".into());
+    }
+    if sweep {
+        let first = &cases[0];
+        let reference = first["refs"].get(0).ok_or("延遲 sweep 需要一組 prompt")?;
+        cases = PROMPT_COUNTS
+            .map(|n| {
+                json!({
+                    "id": format!("sweep-n{n}"),
+                    "target": first["target"],
+                    "refs": vec![reference; n],
+                })
+            })
+            .into();
+    }
+    if let Some(n) = prompt_count {
+        cases.retain(|case| case["refs"].as_array().is_some_and(|refs| refs.len() == n));
+        if cases.is_empty() {
+            return Err(format!("找不到 N={n} 的案例").into());
+        }
+    }
+
+    if let Some(provider) = provider {
+        let environment = ort::init().build()?;
+        let profile = std::env::var_os("SEGGPT_ORT_PROFILE_PREFIX").map(PathBuf::from);
+        for n in PROMPT_COUNTS {
+            let mut group = cases
+                .iter()
+                .filter(|case| case["refs"].as_array().is_some_and(|refs| refs.len() == n))
+                .peekable();
+            if group.peek().is_none() {
+                continue;
+            }
+            let mut session = create_session(&environment, &provider, n, profile.as_deref())?;
+            for value in group {
+                let case = Case::load(data, value)?;
+                run_case(&mut session, &case, &out.join(&case.id), dump)?;
+            }
+            if profile.is_some() {
+                println!("ORT profile {}", session.end_profiling()?);
+            }
+        }
+    } else {
+        for value in &cases {
+            let case = Case::load(data, value)?;
+            Prepared::new(&case).dump(&out.join(&case.id))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cuda_provider, tensorrt_provider};
+
+    #[test]
+    fn tensorrt_fp16_sets_provider_option_and_uses_separate_engine_cache() {
+        let (fp32_cache, fp32) = tensorrt_provider("tensorrt", 1, false);
+        let (fp16_cache, fp16) = tensorrt_provider("tensorrt-fp16", 1, false);
+        let fp32 = format!("{fp32:?}");
+        let fp16 = format!("{fp16:?}");
+        assert!(fp32.contains(r#""trt_fp16_enable": "false""#), "{fp32}");
+        assert!(fp16.contains(r#""trt_fp16_enable": "true""#), "{fp16}");
+        assert_eq!(fp32_cache, "/ws/.cache/trt");
+        assert_eq!(fp16_cache, "/ws/.cache/trt-fp16");
+        assert!(fp32.contains(&format!(r#""trt_engine_cache_path": "{fp32_cache}""#)));
+        assert!(fp16.contains(&format!(r#""trt_engine_cache_path": "{fp16_cache}""#)));
+    }
+
+    #[test]
+    fn large_cuda_graphs_use_memory_bounded_allocator_options() {
+        let small = format!("{:?}", cuda_provider(false, 2));
+        assert!(small.contains("use_tf32"));
+        assert!(!small.contains("arena_extend_strategy"));
+
+        let four = format!("{:?}", cuda_provider(true, 4));
+        assert!(four.contains("kSameAsRequested"));
+        assert!(four.contains("HEURISTIC"));
+        assert!(!four.contains("gpu_mem_limit"));
+
+        let eight = format!("{:?}", cuda_provider(true, 8));
+        assert!(eight.contains("gpu_mem_limit"));
+        assert!(eight.contains("16106127360"));
+        assert!(eight.contains("cudnn_conv_use_max_workspace"));
+    }
+}

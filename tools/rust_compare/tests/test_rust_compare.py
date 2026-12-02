@@ -1,0 +1,63 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import compare
+from compare import aggregate, mask_metrics, preproc_difference
+
+
+class CompareTest(unittest.TestCase):
+    def test_agreement_boundary_and_iou(self):
+        base = np.ones((1, 1000), dtype=bool)
+        observed = base.copy()
+        observed[0, 0] = False
+        self.assertEqual(
+            mask_metrics(observed, base),
+            {"agreement": .999, "agreement_pass": True, "iou_fp32": .999},
+        )
+        observed[0, 1] = False
+        self.assertFalse(mask_metrics(observed, base)["agreement_pass"])
+        self.assertEqual(mask_metrics(~base, ~base)["iou_fp32"], 1.0)
+
+    def test_pooled_latency_reports_median_and_percentiles(self):
+        row = {"agreement_pass": True, "agreement": 1.0, "iou_fp32": 1.0,
+               "iou_gt": 1.0, "pred_max_abs": 0.0, "pred_mean_abs": 0.0}
+        result = aggregate([
+            {**row, "latency_ms": {"session_ms": [0, 20, 40]}},
+            {**row, "latency_ms": {"session_ms": [10, 30, 50]}},
+        ])
+        self.assertEqual(
+            {key: result.get(key, {}).get("session_ms") for key in ("p10_ms", "median_ms", "p90_ms")},
+            {"p10_ms": 5.0, "median_ms": 25.0, "p90_ms": 45.0},
+        )
+
+    def test_interleaved_report_reads_first_round_accuracy_and_all_timings(self):
+        with TemporaryDirectory(dir="/ws/.cache") as directory:
+            root = Path(directory)
+            rounds = tuple(root / f"round-{n}" for n in (1, 2, 3))
+            for n, round_dir in enumerate(rounds, 1):
+                case = round_dir / "torch-fp32" / "sample"
+                case.mkdir(parents=True)
+                (case / "latency.json").write_text(json.dumps({"end_to_end_ms": [n] * 10}))
+                if n == 1:
+                    np.zeros((3, 448, 448), dtype="<f4").tofile(case / "pred.f32")
+            with patch.object(compare, "ROUNDS", rounds), patch.object(compare, "OUTPUT", root), \
+                    patch.object(compare, "read_image", return_value=np.zeros((1, 1))) as read:
+                result = compare.load_result("torch-fp32", "sample")
+                self.assertIsNotNone(result, "交錯比較須讀取首輪產物")
+                read.assert_called_once_with(rounds[0] / "torch-fp32/sample/mask.png")
+                self.assertEqual(result[2]["end_to_end_ms"], [1] * 10 + [2] * 10 + [3] * 10)
+
+    def test_rgb_differences_count_pixels(self):
+        expected = np.zeros((1, 2, 3), dtype=np.uint8)
+        observed = expected.copy()
+        observed[0, 0] = [1, 2, 3]
+        self.assertEqual(preproc_difference(observed, expected), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
