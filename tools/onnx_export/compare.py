@@ -148,10 +148,27 @@ def markdown(results, groups, sweep, errors, rust_output):
              "各組延遲以該組所有案例的計時樣本取中位數，單位為 ms。"
              "每案例 warmup 3 次，計時 10 次。hmbb 的 GT IoU 沿用 repo 的尺寸對齊做法。",
              f"Rust 結果讀自 `{rust_output}`。",
+             "", "## 延遲計時範圍", "",
+             "| 實作 | 欄位 | 起訖 |",
+             "|---|---|---|",
+             "| PyTorch | `end_to_end_ms` | 從呼叫 `SegGPTBackend.infer()` 到回傳。"
+             "包含重設狀態、target 前處理、prompt、GPU 同步及遙測。 |",
+             "| PyTorch | `prompt_ms` | 初始 GPU 同步後，從呼叫 `service.prompt()` 前到結尾 GPU 同步後。"
+             "包含 ref 與 mask 前處理、模型、資料傳輸及 mask 後處理。 |",
+             "| ORT Python | `session_ms` | 從呼叫 `session.run()` 前到 CPU 取得結果。包含 H2D/D2H。 |",
+             "| ORT Python | `end_to_end_ms` | 從 NumPy `inputs()` 前到 `postprocess()` 完成。"
+             "包含 `session.run()`。 |",
+             "| Rust ORT | `session_ms` | 從呼叫 Rust `session.run()` 前到回傳。 |",
+             "| Rust ORT | `end_to_end_ms` | 從 Rust 建立前處理資料到 mask 後處理完成。"
+             "包含張量包裝、推論與輸出擷取。 |",
+             "",
+             "各欄位均排除讀檔和寫檔。相同案例、相同硬體與負載下，可以直接比較同一實作的同一欄位。"
+             "跨實作的端到端時間代表各自管線成本。PyTorch prompt 與 ORT session 的起訖也不同，"
+             "不可直接當作模型速度差。",
              "", "## DAVIS 與 hmbb", "",
              "| N | 變體 | 案例 | 最低像素一致率 | 一致率達標 | 平均對 FP32 IoU | "
-             "平均對 GT IoU | raw 最大絕對差 | raw 平均絕對差 | 前處理完全一致 | session | 端到端 |",
-             "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "平均對 GT IoU | raw 最大絕對差 | raw 平均絕對差 | 前處理完全一致 | prompt | session | 端到端 |",
+             "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
 
     def fmt(row, key):
         return f"{row[key]:.8g}" if key in row else "—"
@@ -162,7 +179,7 @@ def markdown(results, groups, sweep, errors, rust_output):
                        "mean_iou_fp32", "mean_gt_iou", "max_pred_abs", "mean_pred_abs",
                        "preproc_exact_count")]
             lines.append(f"| {n} | {variant} | {row['count']} | " + " | ".join(metrics)
-                         + f" | {fmt(row['median_ms'], 'session_ms')} | "
+                         + f" | {fmt(row['median_ms'], 'prompt_ms')} | {fmt(row['median_ms'], 'session_ms')} | "
                          f"{fmt(row['median_ms'], 'end_to_end_ms')} |")
 
     lines += ["", "## hmbb 回歸", ""]
@@ -174,11 +191,12 @@ def markdown(results, groups, sweep, errors, rust_output):
               "ORT N≥4 的 CUDA arena 按配置需求擴展，cuDNN 使用 HEURISTIC。"
               "N=8 配置 15 GiB arena 上限並關閉 cuDNN 最大 workspace。",
               "",
-              "| N | 變體 | session | 端到端 | raw 最大絕對差 |",
-              "|---:|---|---:|---:|---:|"]
+              "| N | 變體 | prompt | session | 端到端 | raw 最大絕對差 |",
+              "|---:|---|---:|---:|---:|---:|"]
     for n, variants in sweep.items():
         for variant, row in variants.items():
-            lines.append(f"| {n} | {variant} | {fmt(row['median_ms'], 'session_ms')} | "
+            lines.append(f"| {n} | {variant} | {fmt(row['median_ms'], 'prompt_ms')} | "
+                         f"{fmt(row['median_ms'], 'session_ms')} | "
                          f"{fmt(row['median_ms'], 'end_to_end_ms')} | {fmt(row, 'max_pred_abs')} |")
     lines += ["", "## 完整性", ""]
     for variant in VARIANTS:
