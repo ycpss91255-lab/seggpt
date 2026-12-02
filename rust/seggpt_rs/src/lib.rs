@@ -68,3 +68,23 @@ pub fn resize_linear(
     }
     output
 }
+
+pub fn resize_mask(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<u8> {
+    let x_scale = (out_width as f64 / width as f64).recip();
+    let y_scale = (out_height as f64 / height as f64).recip();
+    let mut output = Vec::with_capacity(out_width * out_height);
+    for y in 0..out_height {
+        let row = ((y as f64 * y_scale) as usize).min(height - 1) * width;
+        for x in 0..out_width {
+            let col = ((x as f64 * x_scale) as usize).min(width - 1);
+            output.push(if mask[row + col] > 0 { 255 } else { 0 });
+        }
+    }
+    output
+}
