@@ -68,8 +68,12 @@ def compare_preproc(path, expected):
     }
 
 
+def result_path(variant, case_id):
+    return (ROUNDS[0] if ROUNDS else OUTPUT) / variant / case_id
+
+
 def load_result(variant, case_id):
-    root = OUTPUT / variant / case_id
+    root = result_path(variant, case_id)
     latency_path = root / "latency.json"
     if not latency_path.is_file():
         return None
@@ -130,7 +134,7 @@ def case_metrics(case, missing):
             **latency_stats(timing),
         }
         if variant.startswith("rust-"):
-            counts = compare_preproc(OUTPUT / variant / case_id, expected)
+            counts = compare_preproc(result_path(variant, case_id), expected)
             row["preproc_diff_pixels"] = counts
             row["preproc_exact"] = not any(counts.values())
         report[variant] = row
