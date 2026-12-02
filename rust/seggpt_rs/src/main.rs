@@ -1,10 +1,12 @@
 use image::{GrayImage, RgbImage};
-use seggpt_rs::{normalize_pairs, resize_linear, resize_mask};
-use serde_json::Value;
+use ort::{ep, session::Session, value::TensorRef};
+use seggpt_rs::{normalize_pairs, postprocess, resize_linear, resize_mask};
+use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SIDE: usize = 448;
@@ -82,25 +84,143 @@ fn write_f32(path: &Path, values: &[f32]) -> Result<()> {
     Ok(())
 }
 
+fn create_session(environment: &ort::environment::Environment, provider: &str, n: usize) -> Result<Session> {
+    let cuda = ep::CUDA::default()
+        .with_tf32(provider == "cuda-tf32")
+        .build()
+        .error_on_failure();
+    let providers = if provider == "tensorrt" {
+        let cache = "/ws/.cache/trt";
+        fs::create_dir_all(cache)?;
+        vec![
+            ep::TensorRT::default()
+                .with_fp16(false)
+                .with_engine_cache(true)
+                .with_engine_cache_path(cache)
+                .with_engine_cache_prefix(format!("seggpt_n{n}"))
+                .build()
+                .error_on_failure(),
+            cuda,
+        ]
+    } else {
+        vec![cuda]
+    };
+    let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
+    let session = Session::builder(environment)?
+        .with_execution_providers(providers)
+        .map_err(|error| format!("{provider} N={n}: {error}"))?
+        .commit_from_file(path)
+        .map_err(|error| format!("{provider} N={n}: {error}"))?;
+    Ok(session)
+}
+
+fn run_case(session: &mut Session, case: &Case, out: &Path, dump: bool) -> Result<()> {
+    const WARMUP: usize = 3;
+    const SAMPLES: usize = 10;
+    let shape = [case.refs.len(), 3, 2 * SIDE, SIDE];
+    let mut session_ms = Vec::with_capacity(SAMPLES);
+    let mut end_to_end_ms = Vec::with_capacity(SAMPLES);
+    let (width, height) = case.target.dimensions();
+    println!("執行 {}", case.id);
+    for iteration in 0..WARMUP + SAMPLES {
+        let start = Instant::now();
+        let prepared = Prepared::new(case);
+        let images = TensorRef::from_array_view((shape, prepared.images.as_slice()))?;
+        let masks = TensorRef::from_array_view((shape, prepared.labels.as_slice()))?;
+        let run = Instant::now();
+        let outputs = session.run(ort::inputs!["images" => images, "masks" => masks])?;
+        let elapsed = run.elapsed().as_secs_f64() * 1000.0;
+        let (pred_shape, pred) = outputs["pred"].try_extract_tensor::<f32>()?;
+        if &pred_shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
+            return Err(format!("pred 尺寸異常：{pred_shape:?}").into());
+        }
+        let mask = postprocess(pred, SIDE, SIDE, width as usize, height as usize);
+        if iteration >= WARMUP {
+            session_ms.push(elapsed);
+            end_to_end_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        if iteration + 1 == WARMUP + SAMPLES {
+            fs::create_dir_all(out)?;
+            image::save_buffer(out.join("mask.png"), &mask, width, height, image::ColorType::L8)?;
+            write_f32(&out.join("pred.f32"), pred)?;
+            if dump {
+                prepared.dump(out)?;
+            }
+            serde_json::to_writer_pretty(
+                File::create(out.join("latency.json"))?,
+                &json!({"session_ms": session_ms, "end_to_end_ms": end_to_end_ms}),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mut dump = false;
-    let mut out = PathBuf::from("/ws/output/rust-preproc");
+    let mut out = None;
+    let mut provider = None;
+    let mut case_id = None;
+    let mut sweep = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dump-preproc" => dump = true,
-            "--output" => out = args.next().ok_or("--output 需要路徑")?.into(),
+            "--output" => out = Some(PathBuf::from(args.next().ok_or("--output 需要路徑")?)),
+            "--ep" => provider = Some(args.next().ok_or("--ep 需要執行提供者")?),
+            "--case" => case_id = Some(args.next().ok_or("--case 需要案例 ID")?),
+            "--sweep" => sweep = true,
             _ => return Err(format!("不支援的參數 {arg}").into()),
         }
     }
-    if !dump {
-        return Err("請指定 --dump-preproc".into());
+    match provider.as_deref() {
+        Some("tensorrt") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
+        Some("cuda" | "cuda-tf32") => {}
+        None if dump && !sweep => {}
+        _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt，或使用 --dump-preproc".into()),
     }
+    let out = out.unwrap_or_else(|| {
+        PathBuf::from(format!("/ws/output/rust-{}", provider.as_deref().unwrap_or("preproc")))
+    });
     let data = Path::new("/ws/data/testset");
-    let cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
-    for value in cases {
-        let case = Case::load(data, &value)?;
-        Prepared::new(&case).dump(&out.join(&case.id))?;
+    let mut cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
+    if let Some(id) = case_id {
+        cases.retain(|case| case["id"] == id);
+    }
+    if cases.is_empty() {
+        return Err("找不到測試案例".into());
+    }
+    if sweep {
+        let first = &cases[0];
+        let reference = first["refs"].get(0).ok_or("延遲 sweep 需要一組 prompt")?;
+        cases = [1, 2, 4, 8].map(|n| {
+            json!({
+                "id": format!("sweep-n{n}"),
+                "target": first["target"],
+                "refs": vec![reference; n],
+            })
+        }).into();
+    }
+
+    if let Some(provider) = provider {
+        let environment = ort::init().build()?;
+        for n in [1, 2, 4, 8] {
+            let mut group = cases.iter().filter(|case| case["refs"].as_array()
+                .is_some_and(|refs| refs.len() == n)).peekable();
+            if group.peek().is_none() {
+                continue;
+            }
+            let mut session = create_session(&environment, &provider, n)?;
+            for value in group {
+                let case = Case::load(data, value)?;
+                run_case(&mut session, &case, &out.join(&case.id), dump)?;
+            }
+        }
+    } else {
+        for value in &cases {
+            let case = Case::load(data, value)?;
+            Prepared::new(&case).dump(&out.join(&case.id))?;
+        }
     }
     Ok(())
 }
