@@ -145,7 +145,10 @@ fn create_session(
                 .with_engine_cache_prefix(format!("seggpt_n{n}"))
                 .build()
                 .error_on_failure(),
-            ep::CUDA::default().with_tf32(false).build().error_on_failure(),
+            ep::CUDA::default()
+                .with_tf32(false)
+                .build()
+                .error_on_failure(),
         ]
     } else {
         vec![cuda_provider(provider == "cuda-tf32", n)
