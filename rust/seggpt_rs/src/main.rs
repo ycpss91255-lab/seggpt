@@ -323,7 +323,21 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::cuda_provider;
+    use super::{cuda_provider, tensorrt_provider};
+
+    #[test]
+    fn tensorrt_fp16_sets_provider_option_and_uses_separate_engine_cache() {
+        let (fp32_cache, fp32) = tensorrt_provider("tensorrt", 1, false);
+        let (fp16_cache, fp16) = tensorrt_provider("tensorrt-fp16", 1, false);
+        let fp32 = format!("{fp32:?}");
+        let fp16 = format!("{fp16:?}");
+        assert!(fp32.contains(r#""trt_fp16_enable": "false""#), "{fp32}");
+        assert!(fp16.contains(r#""trt_fp16_enable": "true""#), "{fp16}");
+        assert_eq!(fp32_cache, "/ws/.cache/trt");
+        assert_eq!(fp16_cache, "/ws/.cache/trt-fp16");
+        assert!(fp32.contains(&format!(r#""trt_engine_cache_path": "{fp32_cache}""#)));
+        assert!(fp16.contains(&format!(r#""trt_engine_cache_path": "{fp16_cache}""#)));
+    }
 
     #[test]
     fn large_cuda_graphs_use_memory_bounded_allocator_options() {
