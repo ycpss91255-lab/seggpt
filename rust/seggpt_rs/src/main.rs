@@ -281,3 +281,25 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::cuda_provider;
+
+    #[test]
+    fn large_cuda_graphs_use_memory_bounded_allocator_options() {
+        let small = format!("{:?}", cuda_provider(false, 2));
+        assert!(small.contains("use_tf32"));
+        assert!(!small.contains("arena_extend_strategy"));
+
+        let four = format!("{:?}", cuda_provider(true, 4));
+        assert!(four.contains("kSameAsRequested"));
+        assert!(four.contains("HEURISTIC"));
+        assert!(!four.contains("gpu_mem_limit"));
+
+        let eight = format!("{:?}", cuda_provider(true, 8));
+        assert!(eight.contains("gpu_mem_limit"));
+        assert!(eight.contains("16106127360"));
+        assert!(eight.contains("cudnn_conv_use_max_workspace"));
+    }
+}
