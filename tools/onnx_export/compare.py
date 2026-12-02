@@ -41,6 +41,18 @@ def difference(a, b):
 
 def check_preproc(path, expected):
     target, refs, masks = expected
+    raw = [("target.rgb", target)]
+    for i, (ref, mask) in enumerate(zip(refs, masks)):
+        raw.extend([(f"ref-{i}.rgb", ref), (f"mask-{i}.u8", mask)])
+    if any((path / name).exists() for name, _ in raw):
+        if not all((path / name).exists() for name, _ in raw):
+            return None
+        return {
+            name: difference(np.fromfile(path / name, dtype=np.uint8).reshape(reference.shape),
+                             reference)
+            for name, reference in raw
+        }
+
     files = [("target-resized.png", target, True)]
     for i, (ref, mask) in enumerate(zip(refs, masks)):
         files.extend([(f"ref-{i}-resized.png", ref, True),
