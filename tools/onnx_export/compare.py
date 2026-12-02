@@ -168,11 +168,11 @@ def markdown(results, groups, sweep, errors):
     for source, original in errors.items():
         lines += ["", f"### {source}", "", "```text", original.rstrip(), "```"]
     lines += ["", "逐案例指標與全部延遲樣本見 [summary.json](summary.json)。", "",
-              "## 指令", "", "```sh", "just build-image", "just testset",
-              "for n in 1 2 4 8; do just export \"$n\"; done", "just rust-build",
-              "just torch-ref fp32", "just torch-ref tf32", "just ort-py",
-              "just rust-run cuda", "just rust-run cuda-tf32", "just rust-run tensorrt",
-              "just bench", "just compare", "just all", "```", ""]
+              "## ONNX 重現指令", "", "```sh", "just onnx-test", "just onnx-testset",
+              'for n in 1 2 4 8; do just onnx-export "$n"; done',
+              "just onnx-torch-ref fp32", "just onnx-torch-ref tf32", "just onnx-ort-py",
+              "just onnx-torch-ref fp32 --sweep", "just onnx-torch-ref tf32 --sweep",
+              "just onnx-ort-py --sweep", "just onnx-compare", "```", ""]
     return "\n".join(lines)
 
 
