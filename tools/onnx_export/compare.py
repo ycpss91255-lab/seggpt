@@ -163,6 +163,8 @@ def markdown(results, groups, sweep, errors):
                      f"{'通過' if row['hmbb_pass'] else '未通過'} > 0.9 門檻。")
 
     lines += ["", "## Prompt 數量 sweep", "",
+              "ORT N≥4 的 CUDA arena 按配置需求擴展，cuDNN 使用 HEURISTIC。",
+              "",
               "| N | 變體 | session | 端到端 | raw 最大絕對差 |",
               "|---:|---|---:|---:|---:|"]
     for n, variants in sweep.items():
@@ -185,7 +187,8 @@ def markdown(results, groups, sweep, errors):
               "just onnx-torch-ref fp32", "just onnx-torch-ref tf32", "just onnx-ort-py",
               'for n in 1 2 4 8; do just onnx-torch-ref fp32 --sweep --n "$n"; done',
               "just onnx-torch-ref tf32 --sweep",
-              "just onnx-ort-py --sweep", "just onnx-compare", "```", ""]
+              'for n in 1 2 4 8; do just onnx-ort-py --sweep --n "$n"; done',
+              "just onnx-compare", "```", ""]
     return "\n".join(lines)
 
 
