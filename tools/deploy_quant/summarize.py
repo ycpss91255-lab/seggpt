@@ -95,22 +95,30 @@ def summarize(out):
         "project-unsafe.txt / cargo-geiger.json / rust-audit-tools.log")
     samples = data(out, "runtime.json") or []
 
-    def runtime(mode, key, divisor=1):
-        selected = [entry[key] for entry in samples if entry["mode"] == mode
-                    and entry.get(key) is not None]
+    def runtime(mode, key, divisor):
+        selected = [entry[key] for entry in sorted(samples, key=lambda entry: entry["sample"])
+                    if entry["mode"] == mode and entry.get(key) is not None]
         if not selected:
             return "缺測"
-        return f"{statistics.median(selected) / divisor:.2f}（n={len(selected)}）"
+        if key == "gpu_baseline_mib":
+            rounds = "／".join(str(value) for value in selected)
+            low, high = min(selected), max(selected)
+            return f"{rounds}（{low}–{high}，極差 {high - low}）"
+        median = statistics.median(selected) / divisor
+        if key.endswith("_gpu_mib"):
+            return f"{median:.0f}（{min(selected)}–{max(selected)}，n={len(selected)}）"
+        return f"{median:.2f}（n={len(selected)}）"
 
     for metric, key, divisor in [
         ("冷啟動（秒）", "first_inference_seconds", 1),
         ("閒置 RSS（MiB）", "idle_rss_bytes", 2**20),
         ("推論峰值 RSS（MiB）", "inference_peak_rss_bytes", 2**20),
-        ("閒置 GPU 全卡（MiB）", "idle_gpu_mib", 1),
-        ("推論峰值 GPU 全卡（MiB）", "inference_peak_gpu_mib", 1),
+        ("GPU 基準各輪與極差（MiB）", "gpu_baseline_mib", 1),
+        ("閒置 GPU 全卡（含背景用量，MiB）", "idle_gpu_mib", 1),
+        ("推論峰值 GPU 全卡（含背景用量，MiB）", "inference_peak_gpu_mib", 1),
     ]:
-        rust = "；".join(f"{mode} {runtime(mode, key, divisor)}"
-                        for mode in ("cuda", "tensorrt-empty", "tensorrt-cached"))
+        rust = "\n".join(f"{mode} {runtime(mode, key, divisor)}"
+                         for mode in ("cuda", "tensorrt-empty", "tensorrt-cached"))
         row(metric, runtime("python", key, divisor), rust,
             "just deploy-quant-runtime", "runtime.json / 各模式日誌")
     (out / "rows.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
