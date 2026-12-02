@@ -1,0 +1,34 @@
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+set positional-arguments
+
+workspace := env("SEGGPT_WORKSPACE", "/home/cyc/seggpt_ws")
+rust_dir := "/ws/" + shell("realpath --relative-to=\"$1\" \"$2\"", workspace, source_directory())
+container := 'docker run --rm -v "' + workspace + ':/ws" --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -w "' + rust_dir + '/seggpt_rs" -e CARGO_HOME=/ws/.cache/issue36-cargo -e CARGO_TARGET_DIR=/ws/.cache/issue36-target -e RUSTUP_HOME=/ws/.cache/rustup -e PYTHONDONTWRITEBYTECODE=1 seggpt-rust-spike:local'
+runner := "/ws/.cache/issue36-target/release/seggpt_rs"
+
+test: _cache
+    {{container}} cargo test --locked
+
+test-gpu: _cache
+    {{container}} bash ../ort-env.sh cargo test --locked --test inference -- --ignored --nocapture
+
+build: _cache
+    {{container}} cargo build --locked --release
+
+dump: build
+    {{container}} {{runner}} --dump-preproc
+
+run ep *args: build
+    mkdir -p "{{workspace}}/output/rust-$1"
+    {{container}} bash ../ort-env.sh {{runner}} --dump-preproc --ep "$@" 2>&1 | tee "{{workspace}}/output/rust-$1/run.log"
+
+sweep ep: build
+    mkdir -p "{{workspace}}/output/rust-$1"
+    {{container}} bash ../ort-env.sh {{runner}} --ep "$1" --sweep 2>&1 | tee "{{workspace}}/output/rust-$1/sweep.log"
+
+compare:
+    {{container}} python ../../tools/rust_compare/compare.py
+
+_cache:
+    mkdir -p "{{workspace}}/.cache/cargo-registry" "{{workspace}}/.cache/issue36-cargo"
+    ln -sfn ../cargo-registry "{{workspace}}/.cache/issue36-cargo/registry"
