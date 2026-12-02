@@ -183,7 +183,8 @@ def markdown(results, groups, sweep, errors):
               "## ONNX 重現指令", "", "```sh", "just onnx-test", "just onnx-testset",
               'for n in 1 2 4 8; do just onnx-export "$n"; done',
               "just onnx-torch-ref fp32", "just onnx-torch-ref tf32", "just onnx-ort-py",
-              "just onnx-torch-ref fp32 --sweep", "just onnx-torch-ref tf32 --sweep",
+              'for n in 1 2 4 8; do just onnx-torch-ref fp32 --sweep --n "$n"; done',
+              "just onnx-torch-ref tf32 --sweep",
               "just onnx-ort-py --sweep", "just onnx-compare", "```", ""]
     return "\n".join(lines)
 
