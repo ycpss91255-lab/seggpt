@@ -55,6 +55,18 @@ def audit_result(out, name):
     return f"{advisory_summary(records)}。{count} 筆 lockfile 依賴，僅語言層。RustSec {revision}"
 
 
+def image_scan_result(raw):
+    if not raw or not raw.get("Results"):
+        return "缺測"
+    targets = raw["Results"]
+    records = [
+        {"id": item["VulnerabilityID"], "severity": item.get("Severity")}
+        for target in targets for item in target.get("Vulnerabilities", [])
+    ]
+    classes = "、".join(sorted({target["Class"] for target in targets}))
+    return f"{advisory_summary(records)}。掃描類別 {classes}"
+
+
 def summarize(out):
     rows = []
 
@@ -79,6 +91,10 @@ def summarize(out):
         "pip-list.json / cargo-tree.txt / *-native-libraries.txt")
     row("語言層漏洞（涵蓋不同，排除 OS 與原生函式庫）", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
         "just deploy-quant-audit", "{pip,cargo}-audit.json / audit-date.txt / rustsec-revision.txt")
+    scan = [data(out, f"trivy-{implementation}.json") for implementation in ("python", "rust")]
+    if any(scan):
+        row("Trivy 映像漏洞（限可辨識套件）", *(image_scan_result(raw) for raw in scan),
+            "bash tools/deploy_quant/scan-images.sh", "trivy-{python,rust}.json / trivy-version.txt")
     load = data(out, "model-load.json") or {}
     row("模型載入標記", load.get("torch_weights_only_false_marker", "缺測"),
         load.get("onnx_metadata_marker", "缺測"), "just deploy-quant-load", "model-load.json")
