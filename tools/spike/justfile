@@ -8,7 +8,7 @@ i35_workspace := shell('''
     fi
     directory=$1
     while [ "$directory" != / ]; do
-        if [ -d "$directory/data/davis" ] || [ -f "$directory/model/seggpt_vit_large.pth" ]; then
+        if [ -d "$directory/data/testset" ] || [ -d "$directory/data/davis" ] || [ -f "$directory/model/seggpt_vit_large.pth" ]; then
             printf '%s\n' "$directory"
             exit
         fi
