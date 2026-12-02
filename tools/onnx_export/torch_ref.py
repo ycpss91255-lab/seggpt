@@ -26,9 +26,15 @@ def configure_reference_precision(precision):
     torch.backends.cudnn.allow_tf32 = precision == "tf32"
 
 
+def reference_cases(sweep, n):
+    selected = cases(sweep)
+    return selected if n is None else [case for case in selected if len(case["refs"]) == n]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sweep", action="store_true")
+    parser.add_argument("--n", type=int, choices=(1, 2, 4, 8))
     args = parser.parse_args()
     precision = os.environ.get("SEGGPT_PRECISION", "fp32")
     ref = backend()
@@ -36,7 +42,7 @@ def main():
     if not str(ref.service._device).startswith("cuda"):
         raise RuntimeError("PyTorch 參考推論需要 CUDA")
     print(torch.cuda.get_device_name(), precision, flush=True)
-    for case in cases(args.sweep):
+    for case in reference_cases(args.sweep, args.n):
         print(case["id"], flush=True)
         target, refs, masks = load(case)
         latency = {"end_to_end_ms": [], "prompt_ms": []}
