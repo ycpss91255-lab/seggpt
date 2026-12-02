@@ -1,10 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-variants=(torch-fp32 torch-tf32 ort-py rust-cuda rust-cuda-tf32 rust-tensorrt)
+if [[ "${1:-}" == --plan ]]; then
+    mode=${2:-full}
+else
+    mode=${SEGGPT_BENCH_MODE:-full}
+fi
+case "$mode" in
+    full|"")
+        variants=(torch-fp32 torch-tf32 ort-py rust-cuda rust-cuda-tf32 rust-tensorrt)
+        offsets=(0 2 4)
+        out_name=output/rust-interleaved
+        ;;
+    fp16)
+        variants=(rust-tensorrt-fp16 torch-tf32 rust-tensorrt rust-cuda-tf32)
+        offsets=(0 1 2)
+        out_name=output/rust-fp16-interleaved
+        ;;
+    *) echo "量測模式必須為 full 或 fp16" >&2; exit 1 ;;
+esac
+
 plan() {
     local offset
-    for offset in 0 2 4; do
+    for offset in "${offsets[@]}"; do
         echo "${variants[*]:offset} ${variants[*]:0:offset}" | sed 's/ $//'
     done
 }
@@ -17,7 +35,6 @@ fi
 workspace=$(realpath "${1:?需要 workspace}")
 rust=$(realpath "${2:?需要 Rust 目錄}")
 onnx=$(realpath "${3:?需要 #35 ONNX checkout}")
-out_name=output/rust-interleaved
 container_path() {
     local relative
     relative=$(realpath --relative-to="$workspace" "$1")
@@ -69,6 +86,9 @@ measure() {
     "${container[@]}" "${command[@]}" "${options[@]}"
 }
 
+expected_cases=40
+if [[ "$mode" == fp16 ]]; then expected_cases=4; fi
+
 round=0
 while read -r -a order; do
     round=$((round + 1))
@@ -77,13 +97,13 @@ while read -r -a order; do
     for variant in "${order[@]}"; do
         variant_dir="$workspace/$out_name/round-$round/$variant"
         if [[ "${SEGGPT_BENCH_RESUME:-0}" == 1 && -d "$variant_dir" ]] &&
-            [[ $(find "$variant_dir" -mindepth 2 -maxdepth 2 -name latency.json | wc -l) == 40 ]]; then
+            [[ $(find "$variant_dir" -mindepth 2 -maxdepth 2 -name latency.json | wc -l) == "$expected_cases" ]]; then
             printf '保留已完成的第 %s 輪，%s\n' "$round" "$variant"
             continue
         fi
         printf '第 %s 輪，%s\n' "$round" "$variant"
         {
-            measure "$variant" "$round_output"
+            if [[ "$mode" != fp16 ]]; then measure "$variant" "$round_output"; fi
             for n in 1 2 4 8; do measure "$variant" "$round_output" "$n"; done
         } 2>&1 | tee -a "$workspace/$out_name/round-$round/$variant.log"
     done
