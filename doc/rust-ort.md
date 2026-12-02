@@ -50,7 +50,7 @@ ORT_LOG=info SEGGPT_ORT_PROFILE_PREFIX=/ws/output/rust-tensorrt/ort \
 
 從 #35 取得 `data/testset`、`output/onnx/seggpt_n{1,2,4,8}.onnx`、`output/torch-fp32`、`output/torch-tf32` 以及現有的 `output/ort-py`。正式交錯量測另需 #35 checkout 與 `model/seggpt_vit_large.pth`。可用 `just -f rust/justfile sweep cuda 4` 單獨量測 N=4，並將日誌保存為 `sweep-n4.log`。TensorRT 若發生錯誤，保留 `output/rust-tensorrt/run.log` 或對應的 sweep 日誌。
 
-交錯量測在 GPU 閒置且 TensorRT engine 已建好時執行。傳入 workspace 內 #35 的 checkout。若 `output/rust-interleaved` 已存在，先移到其他名稱以保留既有樣本。
+交錯量測在 GPU 閒置且 TensorRT engine 已建好時執行。傳入 workspace 內 #35 的 checkout。若要開始新的量測，先移走既有的 `output/rust-interleaved`。若同一批次被中斷，可用 `SEGGPT_BENCH_RESUME=1` 接續，已完成 36 個案例和四組 sweep 的變體會保留。
 
 ```sh
 export SEGGPT_TRT10_LIB_DIR=/ws/.cache/trt10/tensorrt_libs
