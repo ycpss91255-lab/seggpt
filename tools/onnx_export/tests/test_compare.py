@@ -68,3 +68,14 @@ def test_summary_documents_latency_boundaries_and_comparability():
         "同一實作", "不可直接當作模型速度差",
     ):
         assert detail in summary
+
+
+def test_workspace_location_can_be_set_independently_of_checkout(tmp_path, monkeypatch):
+    from common import workspace_root
+
+    checkout = tmp_path / ".worktrees" / "checkout"
+    monkeypatch.delenv("SEGGPT_WORKSPACE", raising=False)
+    assert workspace_root(checkout) == tmp_path
+    independent_checkout = tmp_path / "another" / "folder" / "checkout"
+    monkeypatch.setenv("SEGGPT_WORKSPACE", str(tmp_path))
+    assert workspace_root(independent_checkout) == tmp_path
