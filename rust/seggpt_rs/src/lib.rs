@@ -88,3 +88,21 @@ pub fn resize_mask(
     }
     output
 }
+
+const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+const STD: [f32; 3] = [0.229, 0.224, 0.225];
+
+pub fn normalize_pairs(target: &[u8], refs: &[Vec<u8>], masks: &[Vec<u8>]) -> (Vec<f32>, Vec<f32>) {
+    let mut images = Vec::with_capacity(2 * refs.len() * target.len());
+    let mut labels = Vec::with_capacity(images.capacity());
+    for (reference, mask) in refs.iter().zip(masks) {
+        for c in 0..3 {
+            let normalize = |value: u8| (f32::from(value) / 255.0 - MEAN[c]) / STD[c];
+            images.extend(reference[c..].iter().step_by(3).copied().map(normalize));
+            images.extend(target[c..].iter().step_by(3).copied().map(normalize));
+            labels.extend(mask.iter().copied().map(normalize));
+            labels.extend(std::iter::repeat_n(normalize(0), mask.len()));
+        }
+    }
+    (images, labels)
+}
