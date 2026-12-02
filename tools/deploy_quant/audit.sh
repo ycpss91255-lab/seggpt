@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+workspace=$(bash tools/deploy_quant/workspace.sh)
+out="$workspace/output/i44"
+mkdir -p "$out"
+date -u +%FT%TZ > "$out/audit-date.txt"
+crate=$(cat "$out/rust-source.txt")
+docker run --rm -v "$workspace:/ws" -w "$crate" \
+    -e CARGO_HOME=/ws/.cache/i44-cargo -e CARGO_TARGET_DIR=/ws/.cache/i44-target \
+    seggpt-rust-spike:local bash -uc '
+    out=/ws/output/i44
+    cargo tree --locked --edges normal -p seggpt_rs --prefix none --format "{p}" > "$out/cargo-tree.txt"
+    grep -Enr "\bunsafe\b" --include="*.rs" src > "$out/project-unsafe.txt"
+    echo $? > "$out/project-unsafe.exit"
+    for tool in audit geiger; do
+        path="$CARGO_HOME/bin/cargo-$tool"
+        if [[ ! -x "$path" ]]; then
+            CARGO_TARGET_DIR=/ws/.cache/i44-tool-target cargo install --locked "cargo-$tool" \
+                > "$out/cargo-$tool-install.log" 2>&1 || continue
+        fi
+        "$path" --version
+        if [[ "$tool" == audit ]]; then
+            "$path" audit --db /ws/.cache/i44-advisory-db --json \
+                > "$out/cargo-audit.json" 2> "$out/cargo-audit.log"
+            echo $? > "$out/cargo-audit.exit"
+            git -C /ws/.cache/i44-advisory-db rev-parse HEAD > "$out/rustsec-revision.txt"
+        else
+            "$path" geiger --output-format Json --locked \
+                > "$out/cargo-geiger.json" 2> "$out/cargo-geiger.log"
+            echo $? > "$out/cargo-geiger.exit"
+        fi
+    done
+' > "$out/rust-audit-tools.log" 2>&1 &
+rust_job=$!
+docker run --rm -v "$workspace:/ws" -e PIP_CACHE_DIR=/ws/.cache/i44-pip \
+    seggpt-rust-spike:local bash -euc '
+    out=/ws/output/i44
+    python -m venv /ws/.cache/i44-audit
+    audit=/ws/.cache/i44-audit/bin
+    "$audit/pip" install pip-audit
+    "$audit/pip-audit" --version
+    "$audit/python" -c "import json,sys; print(*[p[\"name\"]+\"==\"+p[\"version\"] for p in json.load(sys.stdin)], sep=chr(10))" \
+        < "$out/pip-list.json" > "$out/python-pins.txt"
+    status=0
+    "$audit/pip-audit" -r "$out/python-pins.txt" --no-deps --disable-pip \
+        --cache-dir /ws/.cache/i44-pypi-advisories --format=json \
+        --output "$out/pip-audit.json" || status=$?
+    echo "$status" > "$out/pip-audit.exit"
+' > "$out/pip-audit.log" 2>&1 &
+python_job=$!
+status=0
+wait "$rust_job" || status=1
+wait "$python_job" || status=1
+PYTHONDONTWRITEBYTECODE=1 python3 tools/deploy_quant/summarize.py "$out"
+exit "$status"

@@ -1,0 +1,104 @@
+"""整理成功產出的原始量測資料，保留缺測狀態。"""
+import json
+import re
+import statistics
+import sys
+from pathlib import Path
+
+from counts import advisories, crate_count, geiger_counts, pip_count
+
+
+def read(out, name):
+    path = out / name
+    return path.read_text() if path.exists() else ""
+
+
+def data(out, name):
+    raw = read(out, name)
+    return json.loads(raw) if raw.strip() else None
+
+
+def audit_result(out, name):
+    raw = data(out, f"{name}.json")
+    if raw is None:
+        return "缺測，見掃描日誌"
+    if name == "pip-audit":
+        records = [item for package in raw["dependencies"] for item in package.get("vulns", [])]
+        missing = sum(bool(package.get("skip_reason")) for package in raw["dependencies"])
+        return f"{advisories(records)}；跳過 {missing} 個套件"
+    results = raw.get("vulnerabilities")
+    if results is None:
+        return "缺測，見 cargo-audit.json"
+    records = [entry["advisory"] for entry in results["list"]]
+    for record in records:
+        cvss = record.get("cvss")
+        if isinstance(cvss, str):
+            score = re.fullmatch(r"\d+(?:\.\d+)?", cvss)
+            if score:
+                value = float(cvss)
+                record["severity"] = next(
+                    level for floor, level in [(9, "critical"), (7, "high"), (4, "medium"),
+                                               (0.1, "low"), (0, "none")]
+                    if value >= floor
+                )
+    return str(advisories(records))
+
+
+def summarize(out):
+    rows = []
+
+    def row(metric, python, rust, command, artifact):
+        rows.append(dict(metric=metric, python=python, rust=rust, command=command,
+                         artifact=artifact))
+
+    def image(implementation):
+        raw = data(out, f"{implementation}-image.json")
+        return f"{raw[0]['Size'] / 1e9:.3f} GB" if raw else "缺測"
+
+    row("映像大小", image("python"), image("rust"), "just deploy-quant-inventory",
+        "{python,rust}-{image.json,layers.jsonl}")
+    pip = read(out, "pip-list.json")
+    crates = read(out, "cargo-tree.txt")
+    tree = "\n".join(line.split(" (", 1)[0] for line in crates.splitlines())
+    row("依賴數量", pip_count(pip) if pip else "缺測", crate_count(tree) if crates else "缺測",
+        "just deploy-quant-build-rust && just deploy-quant-inventory",
+        "pip-list.json / cargo-tree.txt / *-native-libraries.txt")
+    row("漏洞", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
+        "just deploy-quant-audit", "{pip,cargo}-audit.json / audit-date.txt / rustsec-revision.txt")
+    load = data(out, "model-load.json") or {}
+    row("模型載入標記", load.get("torch_weights_only_false_marker", "缺測"),
+        load.get("onnx_metadata_marker", "缺測"), "just deploy-quant-load", "model-load.json")
+    cargo_geiger = data(out, "cargo-geiger.json")
+    unsafe = read(out, "project-unsafe.txt")
+    unsafe_status = read(out, "project-unsafe.exit").strip()
+    own = f"{len(unsafe.splitlines())} 行" if unsafe_status in {"0", "1"} else "缺測"
+    deps = "缺測，見工具日誌"
+    if cargo_geiger:
+        deps = str(geiger_counts(cargo_geiger))
+    row("unsafe", "—", f"crate {own}；依賴 {deps}", "just deploy-quant-audit",
+        "project-unsafe.txt / cargo-geiger.json / rust-audit-tools.log")
+    samples = data(out, "runtime.json") or []
+
+    def runtime(mode, key, divisor=1):
+        selected = [entry[key] for entry in samples if entry["mode"] == mode
+                    and entry.get(key) is not None]
+        if not selected:
+            return "缺測"
+        return f"{statistics.median(selected) / divisor:.2f}（n={len(selected)}）"
+
+    for metric, key, divisor in [
+        ("冷啟動（秒）", "first_inference_seconds", 1),
+        ("閒置 RSS（MiB）", "idle_rss_bytes", 2**20),
+        ("推論峰值 RSS（MiB）", "inference_peak_rss_bytes", 2**20),
+        ("閒置 GPU 全卡（MiB）", "idle_gpu_mib", 1),
+        ("推論峰值 GPU 全卡（MiB）", "inference_peak_gpu_mib", 1),
+    ]:
+        rust = "；".join(f"{mode} {runtime(mode, key, divisor)}"
+                        for mode in ("cuda", "tensorrt-empty", "tensorrt-cached"))
+        row(metric, runtime("python", key, divisor), rust,
+            "just deploy-quant-runtime", "runtime.json / 各模式日誌")
+    (out / "rows.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    summarize(Path(sys.argv[1]))
