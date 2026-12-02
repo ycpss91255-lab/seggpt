@@ -190,12 +190,11 @@ def markdown(results, groups, sweep, errors, rust_output, unverified_sweep=()):
     lines += ["", "## Prompt 數量 sweep", "",
               "ORT N≥4 的 CUDA arena 按配置需求擴展，cuDNN 使用 HEURISTIC。"
               "N=8 配置 15 GiB arena 上限並關閉 cuDNN 最大 workspace。",
-              "",
-              "| N | 變體 | prompt | session | 端到端 | raw 最大絕對差 |",
-              "|---:|---|---:|---:|---:|---:|"]
+              ""]
     if unverified_sweep:
-        lines.insert(-2, "標為不可信的延遲缺少無其他推論負載的 GPU 量測。")
-        lines.insert(-2, "")
+        lines += ["標為不可信的延遲缺少無其他推論負載的 GPU 量測。", ""]
+    lines += ["| N | 變體 | prompt | session | 端到端 | raw 最大絕對差 |",
+              "|---:|---|---:|---:|---:|---:|"]
     for n, variants in sweep.items():
         for variant, row in variants.items():
             median_ms = row["median_ms"]
@@ -215,13 +214,17 @@ def markdown(results, groups, sweep, errors, rust_output, unverified_sweep=()):
     for source, original in errors.items():
         lines += ["", f"### {source}", "", "```text", original.rstrip(), "```"]
     lines += ["", "逐案例指標與全部延遲樣本見 [summary.json](summary.json)。", "",
-              "## ONNX 重現指令", "", "```sh", "just onnx-test", "just onnx-testset",
-              'for n in 1 2 4 8; do just onnx-export "$n"; done',
-              "just onnx-torch-ref fp32", "just onnx-torch-ref tf32", "just onnx-ort-py",
-              'for n in 1 2 4 8; do just onnx-torch-ref fp32 --sweep --n "$n"; done',
-              "just onnx-torch-ref tf32 --sweep",
-              'for n in 1 2 4 8; do just onnx-ort-py --sweep --n "$n"; done',
-              "just onnx-compare", "```", ""]
+              "## ONNX 重現指令", "", "從 repo 根目錄執行。每個 sweep 使用獨立程序，"
+              "量測前用 `docker ps` 確認無其他推論容器。", "",
+              "```sh", 'spike() { just --justfile tools/spike/justfile "$@"; }',
+              "spike onnx-test", "spike onnx-testset",
+              'for n in 1 2 4 8; do spike onnx-export "$n"; done',
+              "spike onnx-torch-ref fp32", "spike onnx-torch-ref tf32", "spike onnx-ort-py",
+              'for n in 1 2 4 8; do spike onnx-torch-ref fp32 --sweep --n "$n"; done',
+              'for n in 1 2 4 8; do spike onnx-torch-ref tf32 --sweep --n "$n"; done',
+              'for n in 1 2 4 8; do spike onnx-ort-py --sweep --n "$n"; done',
+              "spike onnx-compare" + "".join(f" --unverified-sweep {label}"
+                                            for label in unverified_sweep), "```", ""]
     return "\n".join(lines)
 
 
