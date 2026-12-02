@@ -40,6 +40,19 @@ Python 的公告含 `pip`、`setuptools`、`wheel` 等套件管理或打包工�
 
 指令為 `just deploy-quant-audit`。產物為 `output/i44/{pip,cargo}-audit.json`、`audit-date.txt`、`rustsec-revision.txt` 和對應日誌。
 
+### Trivy 映像掃描
+
+Trivy 0.68.2 掃描同一對映像，映像 ID 已與 Docker inventory 核對。兩次掃描共用 DB schema 2，更新時間為 2026-12-02 19:16:36 UTC，掃描期間固定該資料庫。
+
+| Trivy 可辨識範圍 | 唯一 CVE／去重公告 | 公告嚴重度 |
+| --- | ---: | --- |
+| Python 上游 PyTorch／Conda 映像，Ubuntu 22.04 與 Python 套件 | 7,642／7,645 | Critical 113、High 1,731、Medium 2,599、Low 3,202 |
+| Rust Ubuntu 24.04／手選函式庫映像，Ubuntu 套件 | 24／24 | Critical 0、High 0、Medium 21、Low 3 |
+
+Python 的 OS 套件層有 7,538 個唯一 CVE，其中 `linux-libc-dev` 產生 7,346 筆套件命中。這個套件提供 Linux userspace headers，命中數不能據以判定 WSL 正在執行的核心漏洞。這份掃描也沒有涵蓋 WSL 掛載驅動，手動複製且缺少可辨識套件資料的 ORT、CUDA、cuDNN、TensorRT 共享函式庫沒有完整覆蓋。Trivy 的結果依映像、可辨識的套件與資料庫版本而變動。
+
+指令為 `bash tools/deploy_quant/scan-images.sh`。原始資料位於 `output/i44/trivy-{python,rust}.json`、`trivy-{python,rust}-image.txt`、`trivy-version.txt`、`trivy-date.txt` 和 `trivy-run.log`。映像封存檔與資料庫快取位於 workspace 的 `.cache/i44-trivy/`。
+
 ## 模型載入
 
 在停用網路的容器內，以固定的本地 callback 寫入測試標記。把含 callback 的完整 `.pth` 位元組編碼後存入 ONNX metadata，再用 ONNX 1.19.1 載入並做模型檢查。
