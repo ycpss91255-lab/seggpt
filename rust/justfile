@@ -3,7 +3,7 @@ set positional-arguments
 
 workspace := env("SEGGPT_WORKSPACE", "/home/cyc/seggpt_ws")
 rust_dir := "/ws/" + shell("realpath --relative-to=\"$1\" \"$2\"", workspace, source_directory())
-container := 'docker run --rm -v "' + workspace + ':/ws" --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -w "' + rust_dir + '/seggpt_rs" -e CARGO_HOME=/ws/.cache/issue36-cargo -e CARGO_TARGET_DIR=/ws/.cache/issue36-target -e RUSTUP_HOME=/ws/.cache/rustup -e PYTHONDONTWRITEBYTECODE=1 -e SEGGPT_TRT10_LIB_DIR seggpt-rust-spike:local'
+container := 'docker run --rm -v "' + workspace + ':/ws" --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -w "' + rust_dir + '/seggpt_rs" -e CARGO_HOME=/ws/.cache/issue36-cargo -e CARGO_TARGET_DIR=/ws/.cache/issue36-target -e RUSTUP_HOME=/ws/.cache/rustup -e PYTHONDONTWRITEBYTECODE=1 -e SEGGPT_TRT10_LIB_DIR -e SEGGPT_ORT_PROFILE_PREFIX -e ORT_LOG seggpt-rust-spike:local'
 runner := "/ws/.cache/issue36-target/release/seggpt_rs"
 
 test: _cache
@@ -12,6 +12,9 @@ test: _cache
 
 test-gpu: _cache
     {{container}} bash ../ort-env.sh cargo test --locked --test inference -- --ignored --nocapture
+
+test-tensorrt: _cache
+    {{container}} bash ../ort-env.sh cargo test --locked --test tensorrt -- --ignored --nocapture
 
 build: _cache
     {{container}} cargo build --locked --release
