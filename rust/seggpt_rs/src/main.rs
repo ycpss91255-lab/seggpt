@@ -127,10 +127,15 @@ fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
     cuda
 }
 
-fn tensorrt_provider(_provider: &str, n: usize, detailed_log: bool) -> (&'static str, ep::TensorRT) {
-    let cache = "/ws/.cache/trt";
+fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static str, ep::TensorRT) {
+    let fp16 = provider == "tensorrt-fp16";
+    let cache = if fp16 {
+        "/ws/.cache/trt-fp16"
+    } else {
+        "/ws/.cache/trt"
+    };
     let options = ep::TensorRT::default()
-        .with_fp16(false)
+        .with_fp16(fp16)
         .with_detailed_build_log(detailed_log)
         .with_engine_cache(true)
         .with_engine_cache_path(cache)
@@ -144,7 +149,7 @@ fn create_session(
     n: usize,
     profile: Option<&Path>,
 ) -> Result<Session> {
-    let providers = if provider == "tensorrt" {
+    let providers = if matches!(provider, "tensorrt" | "tensorrt-fp16") {
         let (cache, options) = tensorrt_provider(provider, n, profile.is_some());
         fs::create_dir_all(cache)?;
         vec![
@@ -253,10 +258,10 @@ fn main() -> Result<()> {
         }
     }
     match provider.as_deref() {
-        Some("tensorrt") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
+        Some("tensorrt" | "tensorrt-fp16") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
         Some("cuda" | "cuda-tf32") => {}
         None if dump => {}
-        _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt，或使用 --dump-preproc".into()),
+        _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt|tensorrt-fp16，或使用 --dump-preproc".into()),
     }
     let out = out.unwrap_or_else(|| {
         PathBuf::from(format!(
