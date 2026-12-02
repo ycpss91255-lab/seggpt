@@ -11,8 +11,8 @@ mkdir -p "$checkout/tools/spike"
 cp "$source_dir/justfile" "$checkout/tools/spike/justfile"
 printf 'import "merged checkout/tools/spike/justfile"\n' > "$scratch/justfile"
 
-direct=$(SEGGPT_WORKSPACE="$workspace" just --justfile "$checkout/tools/spike/justfile" --dry-run onnx-test 2>&1)
-imported=$(SEGGPT_WORKSPACE="$workspace" just --justfile "$scratch/justfile" --dry-run onnx-test 2>&1)
+direct=$(SEGGPT_WORKSPACE="$workspace" just --justfile "$checkout/tools/spike/justfile" --evaluate i35_container 2>&1)
+imported=$(SEGGPT_WORKSPACE="$workspace" just --justfile "$scratch/justfile" --evaluate i35_container 2>&1)
 relative=$(realpath --relative-to="$workspace" "$checkout")
 expected_path="/ws/$relative"
 [[ "$direct" == "$imported" ]] || { echo "直接執行與匯入的 recipe 不一致"; exit 1; }
