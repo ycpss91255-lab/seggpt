@@ -18,14 +18,23 @@ def data(out, name):
     return json.loads(raw) if raw.strip() else None
 
 
+def advisory_summary(records):
+    counts = advisories(records)
+    severity = "、".join(f"{level} {count}" for level, count in counts["severity"].items())
+    return f"{counts['cves']} 個 CVE、{counts['advisories']} 筆公告（{severity or '各級 0'}）"
+
+
 def audit_result(out, name):
     raw = data(out, f"{name}.json")
     if raw is None:
         return "缺測，見掃描日誌"
     if name == "pip-audit":
-        records = [item for package in raw["dependencies"] for item in package.get("vulns", [])]
-        missing = sum(bool(package.get("skip_reason")) for package in raw["dependencies"])
-        return f"{advisories(records)}；跳過 {missing} 個套件"
+        packages = raw["dependencies"]
+        records = [item for package in packages for item in package.get("vulns", [])]
+        skipped = sorted(package["name"] for package in packages if package.get("skip_reason"))
+        scope = f"{len(packages) - len(skipped)}/{len(packages)} 個 pip 可見套件（含 Conda 環境）"
+        excludes = f"。跳過 {len(skipped)} 個（{'、'.join(skipped)}）" if skipped else ""
+        return f"{advisory_summary(records)}。{scope}{excludes}。無資料庫快照，結果隨時間變動"
     results = raw.get("vulnerabilities")
     if results is None:
         return "缺測，見 cargo-audit.json"
@@ -41,7 +50,9 @@ def audit_result(out, name):
                                                (0.1, "low"), (0, "none")]
                     if value >= floor
                 )
-    return str(advisories(records))
+    count = raw.get("lockfile", {}).get("dependency-count", "缺測")
+    revision = raw.get("database", {}).get("last-commit", "缺測")
+    return f"{advisory_summary(records)}。{count} 筆 lockfile 依賴，僅語言層。RustSec {revision}"
 
 
 def summarize(out):
@@ -66,7 +77,7 @@ def summarize(out):
     row("依賴盤點（不可直接比值，不含系統套件與原生函式庫）", python_deps, rust_deps,
         "just deploy-quant-build-rust && just deploy-quant-inventory",
         "pip-list.json / cargo-tree.txt / *-native-libraries.txt")
-    row("漏洞", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
+    row("語言層漏洞（涵蓋不同，排除 OS 與原生函式庫）", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
         "just deploy-quant-audit", "{pip,cargo}-audit.json / audit-date.txt / rustsec-revision.txt")
     load = data(out, "model-load.json") or {}
     row("模型載入標記", load.get("torch_weights_only_false_marker", "缺測"),
