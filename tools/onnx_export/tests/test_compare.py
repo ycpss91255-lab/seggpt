@@ -21,3 +21,24 @@ def test_raw_absolute_difference():
 
     assert prediction_error(np.array([-2, 3, 0], dtype=np.float32),
                             np.array([1, 1, 0], dtype=np.float32)) == pytest.approx((3, 5 / 3))
+
+
+def test_rust_preproc_compares_raw_rgb_and_mask_pixels(tmp_path):
+    from compare import check_preproc
+
+    target = np.zeros((2, 2, 3), dtype=np.uint8)
+    ref = np.full_like(target, 123)
+    mask = np.zeros((2, 2), dtype=np.uint8)
+    rust_target = target.copy()
+    rust_target[0, 1] = (1, 2, 3)
+    rust_mask = mask.copy()
+    rust_mask[1, 0] = 255
+    rust_target.tofile(tmp_path / "target.rgb")
+    ref.tofile(tmp_path / "ref-0.rgb")
+    rust_mask.tofile(tmp_path / "mask-0.u8")
+
+    assert check_preproc(tmp_path, (target, [ref], [mask])) == {
+        "target.rgb": 1,
+        "ref-0.rgb": 0,
+        "mask-0.u8": 1,
+    }
