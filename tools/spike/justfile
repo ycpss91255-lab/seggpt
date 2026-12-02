@@ -1,7 +1,29 @@
 i35_source := source_directory()
 i35_repo := clean(i35_source / "../..")
-i35_workspace := shell('dir=$(realpath "${SEGGPT_WORKSPACE:-$1}"); if [ -n "${SEGGPT_WORKSPACE:-}" ]; then echo "$dir"; exit; fi; while [ "$dir" != / ]; do if [ -d "$dir/data/davis" ] || [ -f "$dir/model/seggpt_vit_large.pth" ]; then echo "$dir"; exit; fi; dir=$(dirname "$dir"); done; echo "$1"', i35_repo)
-i35_relative := shell('rel=$(realpath --relative-to="$1" "$2"); case "$rel" in ..|../*) echo "checkout 必須位於 SEGGPT_WORKSPACE 內" >&2; exit 1;; esac; echo "$rel"', i35_workspace, i35_repo)
+i35_workspace := shell('''
+    set -eu
+    if [ -n "${SEGGPT_WORKSPACE:-}" ]; then
+        realpath "$SEGGPT_WORKSPACE"
+        exit
+    fi
+    directory=$1
+    while [ "$directory" != / ]; do
+        if [ -d "$directory/data/davis" ] || [ -f "$directory/model/seggpt_vit_large.pth" ]; then
+            printf '%s\n' "$directory"
+            exit
+        fi
+        directory=$(dirname "$directory")
+    done
+    printf '%s\n' "$1"
+''', i35_repo)
+i35_relative := shell('''
+    set -eu
+    relative=$(realpath --relative-to="$1" "$2")
+    case "$relative" in
+        ..|../*) echo "checkout 必須位於 SEGGPT_WORKSPACE 內" >&2; exit 1 ;;
+    esac
+    printf '%s\n' "$relative"
+''', i35_workspace, i35_repo)
 i35_checkout := clean("/ws" / i35_relative)
 i35_tools := "tools/onnx_export"
 i35_container := 'docker run --rm --user 0 -v "' + i35_workspace + ':/ws" -w "' + i35_checkout + '" -e SEGGPT_WORKSPACE=/ws -e PYTHONDONTWRITEBYTECODE=1 -e XDG_CACHE_HOME=/ws/.cache -e TMPDIR=/ws/.cache -e "PYTHONPATH=' + i35_checkout + '/src:' + i35_checkout + '/tools/onnx_export"'
