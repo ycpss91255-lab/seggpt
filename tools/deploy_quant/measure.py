@@ -14,6 +14,13 @@ def rss_bytes(pid):
     return int(pages) * os.sysconf("SC_PAGE_SIZE")
 
 
+def process_start(pid):
+    # comm 欄位可含空白及括號，從最後一個右括號之後開始解析。
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    boot_seconds = int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    return time.monotonic() - (time.clock_gettime(time.CLOCK_BOOTTIME) - boot_seconds)
+
+
 def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=None):
     start = time.monotonic()
     deadline = start + timeout
@@ -51,6 +58,7 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
                         now = time.monotonic()
                         if phase == "IDLE":
                             pid = resolve_pid() if resolve_pid else child.pid
+                            launched = process_start(pid) if resolve_pid else start
                             idle = rss_bytes(pid)
                             gpu_idle = sample_gpu() if sample_gpu else None
                             idle_pause = time.monotonic() - now
@@ -78,7 +86,7 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
             if child.poll() is None:
                 child.kill()
     return {
-        "first_inference_seconds": finished - start - idle_pause,
+        "first_inference_seconds": finished - launched - idle_pause,
         "inference_seconds": finished - infer_start,
         "process_seconds": time.monotonic() - start,
         "idle_rss_bytes": idle,
