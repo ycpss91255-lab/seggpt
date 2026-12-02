@@ -20,6 +20,8 @@ just rust compare
 
 使用 `seggpt-rust-spike:local`。第一次執行 Cargo 時，容器會在 workspace 的 `.cache/rustup` 快取 Rust 1.92.0。ORT 動態函式庫由 `rust/ort-env.sh` 從容器的 `/opt/ort` 環境載入。
 
+TensorRT EP 需要 `libnvinfer.so.10`。若已把 CUDA 13 版 TensorRT 10 函式庫安裝到 workspace cache，可在 `just rust run tensorrt` 或 `just rust sweep tensorrt` 前加上 `SEGGPT_TRT10_LIB_DIR=/ws/.cache/trt10/tensorrt_libs`。
+
 從 #35 取得 `data/testset`、`output/onnx/seggpt_n{1,2,4,8}.onnx`、`output/torch-fp32`、`output/torch-tf32` 以及現有的 `output/ort-py`。請依序在同一張 GPU 執行各 EP 與 sweep。可用 `just rust sweep cuda 4` 單獨量測 N=4，並將日誌保存為 `sweep-n4.log`。TensorRT 若發生錯誤，保留 `output/rust-tensorrt/run.log` 或對應的 sweep 日誌。
 
 正式推論將二值遮罩、little-endian 的 raw f32 預測及 10 次延遲寫到 `output/rust-<EP>/<case-id>/`。計時前暖機 3 次，端到端時間從已解碼的影像開始，測到二值遮罩完成。另有 `session.run` 計時，不含建立 tensor view 的時間。
