@@ -1,1 +1,70 @@
 //! SegGPT 前處理、推論與後處理。
+
+struct LinearTaps {
+    first: usize,
+    second: usize,
+    low: i32,
+    high: i32,
+}
+
+fn linear_taps(input: usize, output: usize, horizontal: bool) -> Vec<LinearTaps> {
+    let scale = input as f64 / output as f64;
+    let clamp = |index: isize| index.clamp(0, input as isize - 1) as usize;
+    (0..output)
+        .map(|position| {
+            let coordinate = ((position as f64 + 0.5) * scale - 0.5) as f32;
+            let base = coordinate.floor() as isize;
+            let fraction = if horizontal && (base < 0 || base >= input as isize - 1) {
+                0.0
+            } else {
+                coordinate - base as f32
+            };
+            LinearTaps {
+                first: clamp(base),
+                second: clamp(base + 1),
+                low: ((1.0 - fraction) * 2048.0).round_ties_even() as i32,
+                high: (fraction * 2048.0).round_ties_even() as i32,
+            }
+        })
+        .collect()
+}
+
+pub fn resize_linear(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<u8> {
+    let mut output = vec![0; out_width * out_height * 3];
+    let sample = |x, y, channel| i32::from(rgb[(y * width + x) * 3 + channel]);
+    if width == out_width * 2 && height == out_height * 2 {
+        for (i, value) in output.iter_mut().enumerate() {
+            let (x, y, c) = (i / 3 % out_width * 2, i / 3 / out_width * 2, i % 3);
+            let sum = sample(x, y, c)
+                + sample(x + 1, y, c)
+                + sample(x, y + 1, c)
+                + sample(x + 1, y + 1, c);
+            *value = ((sum + 2) >> 2) as u8;
+        }
+        return output;
+    }
+
+    let columns = linear_taps(width, out_width, true);
+    let rows = linear_taps(height, out_height, false);
+    for (row, y) in output.chunks_exact_mut(out_width * 3).zip(rows) {
+        for (pixel, x) in row.chunks_exact_mut(3).zip(&columns) {
+            for (channel, value) in pixel.iter_mut().enumerate() {
+                let horizontal = |row| {
+                    sample(x.first, row, channel) * x.low
+                        + sample(x.second, row, channel) * x.high
+                };
+                // OpenCV 先分別量化兩列，再加總並四捨五入。
+                let low = ((horizontal(y.first) >> 4) * y.low) >> 16;
+                let high = ((horizontal(y.second) >> 4) * y.high) >> 16;
+                *value = ((low + high + 2) >> 2).clamp(0, 255) as u8;
+            }
+        }
+    }
+    output
+}
