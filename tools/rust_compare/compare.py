@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from statistics import median
+import os
 
 import cv2
 import numpy as np
@@ -10,6 +11,7 @@ import numpy as np
 ROOT = Path("/ws")
 DATA = ROOT / "data/testset"
 OUTPUT = ROOT / "output"
+ROUNDS = tuple(sorted(Path(os.environ["SEGGPT_BENCH_ROUNDS"]).glob("round-*"))) if "SEGGPT_BENCH_ROUNDS" in os.environ else ()
 SIDE = 448
 BASE = "torch-fp32"
 VARIANTS = (BASE, "torch-tf32", "ort-py", "rust-cuda", "rust-cuda-tf32", "rust-tensorrt")
@@ -73,18 +75,31 @@ def load_result(variant, case_id):
         return None
     mask = read_image(root / "mask.png") > 0
     pred = np.fromfile(root / "pred.f32", dtype="<f4").reshape(3, SIDE, SIDE)
-    timing = json.loads(latency_path.read_text())
     if not np.isfinite(pred).all():
         raise ValueError(f"{root} 的預測含非有限值")
-    required = {"end_to_end_ms"}
-    if variant.startswith("rust-"):
-        required.add("session_ms")
-    if not required <= timing.keys() or any(
-        len(samples) != 10 or not np.isfinite(samples).all() or min(samples) <= 0
-        for samples in timing.values()
-    ):
-        raise ValueError(f"{latency_path} 的計時樣本無效")
+    paths = [round_dir / variant / case_id / "latency.json" for round_dir in ROUNDS] or [latency_path]
+    timing = {}
+    for path in paths:
+        samples = json.loads(path.read_text())
+        required = {"end_to_end_ms"}
+        if variant.startswith("rust-"):
+            required.add("session_ms")
+        if not required <= samples.keys() or (timing and timing.keys() != samples.keys()) or any(
+            len(values) != 10 or not np.isfinite(values).all() or min(values) <= 0
+            for values in samples.values()
+        ):
+            raise ValueError(f"{path} 的計時樣本無效")
+        for key, values in samples.items():
+            timing.setdefault(key, []).extend(values)
     return mask, pred, timing
+
+
+def latency_stats(timing):
+    return {
+        "p10_ms": {key: float(np.percentile(values, 10)) for key, values in timing.items()},
+        "median_ms": {key: median(values) for key, values in timing.items()},
+        "p90_ms": {key: float(np.percentile(values, 90)) for key, values in timing.items()},
+    }
 
 
 def case_metrics(case, missing):
@@ -112,7 +127,7 @@ def case_metrics(case, missing):
             "pred_max_abs": float(delta.max()),
             "pred_mean_abs": float(delta.mean(dtype=np.float64)),
             "latency_ms": timing,
-            "median_ms": {key: median(values) for key, values in timing.items()},
+            **latency_stats(timing),
         }
         if variant.startswith("rust-"):
             counts = compare_preproc(OUTPUT / variant / case_id, expected)
@@ -137,7 +152,7 @@ def aggregate(rows):
         "pred_max_abs": max(row["pred_max_abs"] for row in rows),
         "pred_mean_abs": float(np.mean([row["pred_mean_abs"] for row in rows])),
         "preproc_exact_count": sum(preproc) if preproc else None,
-        "median_ms": {key: median(samples) for key, samples in timing.items()},
+        **latency_stats(timing),
     }
 
 
@@ -145,14 +160,19 @@ def fmt(value):
     return f"{value:.8g}" if value is not None else "—"
 
 
-def timing_cells(timing):
-    return " | ".join(fmt(timing.get(key)) for key in ("session_ms", "prompt_ms", "end_to_end_ms"))
+def timing_cells(row):
+    def cell(key):
+        if key not in row["median_ms"]:
+            return "—"
+        return " / ".join(fmt(row[stat][key]) for stat in ("median_ms", "p10_ms", "p90_ms"))
+
+    return " | ".join(cell(key) for key in ("session_ms", "prompt_ms", "end_to_end_ms"))
 
 
 def markdown(report):
     lines = [
         "# SegGPT Rust 推論比對", "",
-        "延遲單位為 ms。各案例暖機 3 次後量測 10 次。表中的中位數使用同組全部樣本。",
+        "延遲單位為 ms。各案例暖機 3 次後量測 10 次。各欄為中位數 / p10 / p90，使用同組全部樣本。",
         "一致率門檻為 0.999。hmbb 的 GT 尺寸若與預測不同，先用最近鄰對齊。", "",
         "| N | 變體 | 案例 | 最低一致率 | 達標數 | 對 FP32 平均 IoU | 對 GT 平均 IoU | raw 最大差 | raw 平均差 | 前處理一致數 | session.run | Torch prompt | 端到端 |",
         "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -163,7 +183,7 @@ def markdown(report):
                 "count", "agreement_min", "agreement_pass_count", "iou_fp32_mean",
                 "iou_gt_mean", "pred_max_abs", "pred_mean_abs", "preproc_exact_count",
             )]
-            lines.append("| " + " | ".join(cells) + f" | {timing_cells(row['median_ms'])} |")
+            lines.append("| " + " | ".join(cells) + f" | {timing_cells(row)} |")
     lines.extend(["", "## hmbb 的 GT IoU", ""])
     for variant, row in report["hmbb"].items():
         lines.append(f"- {variant} {fmt(row['iou_gt'])}（{'通過' if row['iou_gt'] > 0.9 else '未通過'} > 0.9）")
@@ -174,7 +194,7 @@ def markdown(report):
     ])
     for n, variants in report["sweep"].items():
         for variant, row in variants.items():
-            lines.append(f"| {n} | {variant} | {timing_cells(row['median_ms'])} |")
+            lines.append(f"| {n} | {variant} | {timing_cells(row)} |")
     if report["missing"]:
         lines.extend(["", "## 缺少的結果", ""])
         for variant, case_ids in report["missing"].items():
@@ -184,6 +204,8 @@ def markdown(report):
 
 
 def main():
+    if "SEGGPT_BENCH_ROUNDS" in os.environ and len(ROUNDS) < 3:
+        raise ValueError("交錯量測至少需要 3 輪")
     cases = json.loads((DATA / "cases.json").read_text())
     missing = {variant: [] for variant in VARIANTS}
     rows = {case["id"]: case_metrics(case, missing) for case in cases}
@@ -207,11 +229,12 @@ def main():
                 continue
             latency = result[2]
             variants[variant] = {"latency_ms": latency,
-                                 "median_ms": {key: median(values) for key, values in latency.items()}}
+                                 **latency_stats(latency)}
         sweep[str(n)] = variants
 
     report = {
         "agreement_threshold": THRESHOLD,
+        "latency_rounds": len(ROUNDS) or 1,
         "cases": rows, "groups": groups, "hmbb": rows["hmbb"]["variants"], "sweep": sweep,
         "missing": {variant: ids for variant, ids in missing.items() if ids},
     }
