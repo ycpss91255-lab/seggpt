@@ -34,6 +34,9 @@ sweep ep n="": build
 compare:
     {{container}} python ../../tools/rust_compare/compare.py
 
+bench onnx_checkout: build
+    bash "{{source_directory()}}/bench.sh" "{{workspace}}" "{{source_directory()}}" "$1"
+
 _cache:
     mkdir -p "{{workspace}}/.cache/cargo-registry" "{{workspace}}/.cache/issue36-cargo"
     ln -sfn ../cargo-registry "{{workspace}}/.cache/issue36-cargo/registry"
