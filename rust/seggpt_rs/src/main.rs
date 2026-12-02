@@ -127,6 +127,17 @@ fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
     cuda
 }
 
+fn tensorrt_provider(_provider: &str, n: usize, detailed_log: bool) -> (&'static str, ep::TensorRT) {
+    let cache = "/ws/.cache/trt";
+    let options = ep::TensorRT::default()
+        .with_fp16(false)
+        .with_detailed_build_log(detailed_log)
+        .with_engine_cache(true)
+        .with_engine_cache_path(cache)
+        .with_engine_cache_prefix(format!("seggpt_n{n}"));
+    (cache, options)
+}
+
 fn create_session(
     environment: &ort::environment::Environment,
     provider: &str,
@@ -134,17 +145,10 @@ fn create_session(
     profile: Option<&Path>,
 ) -> Result<Session> {
     let providers = if provider == "tensorrt" {
-        let cache = "/ws/.cache/trt";
+        let (cache, options) = tensorrt_provider(provider, n, profile.is_some());
         fs::create_dir_all(cache)?;
         vec![
-            ep::TensorRT::default()
-                .with_fp16(false)
-                .with_detailed_build_log(profile.is_some())
-                .with_engine_cache(true)
-                .with_engine_cache_path(cache)
-                .with_engine_cache_prefix(format!("seggpt_n{n}"))
-                .build()
-                .error_on_failure(),
+            options.build().error_on_failure(),
             ep::CUDA::default()
                 .with_tf32(false)
                 .build()
