@@ -24,4 +24,7 @@ deploy-quant-runtime samples="3":
     PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/runtime.py --samples "{{samples}}"
 
 deploy-quant-report:
-    workspace=$(bash {{tools}}/workspace.sh);         python3 {{tools}}/report.py < "$workspace/output/i44/rows.json"         > "$workspace/output/i44/summary.md"
+    workspace=$(bash {{tools}}/workspace.sh); \
+        PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/summarize.py "$workspace/output/i44"; \
+        python3 {{tools}}/report.py < "$workspace/output/i44/rows.json" \
+        > "$workspace/output/i44/summary.md"
