@@ -111,15 +111,27 @@ fn write_f32(path: &Path, values: &[f32]) -> Result<()> {
     Ok(())
 }
 
+fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
+    let mut cuda = ep::CUDA::default().with_tf32(tf32);
+    // 與 #35 的大型 sweep 使用相同的分配策略及 cuDNN 搜尋設定。
+    if n >= 4 {
+        cuda = cuda
+            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic);
+    }
+    if n == 8 {
+        cuda = cuda
+            .with_conv_max_workspace(false)
+            .with_memory_limit(15 * 1024 * 1024 * 1024);
+    }
+    cuda
+}
+
 fn create_session(
     environment: &ort::environment::Environment,
     provider: &str,
     n: usize,
 ) -> Result<Session> {
-    let cuda = ep::CUDA::default()
-        .with_tf32(provider == "cuda-tf32")
-        .build()
-        .error_on_failure();
     let providers = if provider == "tensorrt" {
         let cache = "/ws/.cache/trt";
         fs::create_dir_all(cache)?;
@@ -131,10 +143,12 @@ fn create_session(
                 .with_engine_cache_prefix(format!("seggpt_n{n}"))
                 .build()
                 .error_on_failure(),
-            cuda,
+            ep::CUDA::default().with_tf32(false).build().error_on_failure(),
         ]
     } else {
-        vec![cuda]
+        vec![cuda_provider(provider == "cuda-tf32", n)
+            .build()
+            .error_on_failure()]
     };
     let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
     let session = Session::builder(environment)?
