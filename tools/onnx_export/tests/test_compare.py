@@ -74,6 +74,7 @@ def test_workspace_location_can_be_set_independently_of_checkout(tmp_path, monke
     from common import workspace_root
 
     checkout = tmp_path / ".worktrees" / "checkout"
+    (tmp_path / "data/testset").mkdir(parents=True)
     monkeypatch.delenv("SEGGPT_WORKSPACE", raising=False)
     assert workspace_root(checkout) == tmp_path
     independent_checkout = tmp_path / "another" / "folder" / "checkout"
