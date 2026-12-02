@@ -10,6 +10,7 @@ use std::time::Instant;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const SIDE: usize = 448;
+const PROMPT_COUNTS: [usize; 4] = [1, 2, 4, 8];
 
 struct Case {
     id: String,
@@ -197,6 +198,7 @@ fn main() -> Result<()> {
     let mut out = None;
     let mut provider = None;
     let mut case_id = None;
+    let mut prompt_count = None;
     let mut sweep = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -204,6 +206,13 @@ fn main() -> Result<()> {
             "--output" => out = Some(PathBuf::from(args.next().ok_or("--output 需要路徑")?)),
             "--ep" => provider = Some(args.next().ok_or("--ep 需要執行提供者")?),
             "--case" => case_id = Some(args.next().ok_or("--case 需要案例 ID")?),
+            "--n" => {
+                let n = args.next().ok_or("--n 需要 prompt 數量")?.parse()?;
+                if !PROMPT_COUNTS.contains(&n) {
+                    return Err("--n 必須為 1、2、4 或 8".into());
+                }
+                prompt_count = Some(n);
+            }
             "--sweep" => sweep = true,
             _ => return Err(format!("不支援的參數 {arg}").into()),
         }
@@ -211,7 +220,7 @@ fn main() -> Result<()> {
     match provider.as_deref() {
         Some("tensorrt") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
         Some("cuda" | "cuda-tf32") => {}
-        None if dump && !sweep => {}
+        None if dump => {}
         _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt，或使用 --dump-preproc".into()),
     }
     let out = out.unwrap_or_else(|| {
@@ -231,7 +240,7 @@ fn main() -> Result<()> {
     if sweep {
         let first = &cases[0];
         let reference = first["refs"].get(0).ok_or("延遲 sweep 需要一組 prompt")?;
-        cases = [1, 2, 4, 8]
+        cases = PROMPT_COUNTS
             .map(|n| {
                 json!({
                     "id": format!("sweep-n{n}"),
@@ -241,10 +250,16 @@ fn main() -> Result<()> {
             })
             .into();
     }
+    if let Some(n) = prompt_count {
+        cases.retain(|case| case["refs"].as_array().is_some_and(|refs| refs.len() == n));
+        if cases.is_empty() {
+            return Err(format!("找不到 N={n} 的案例").into());
+        }
+    }
 
     if let Some(provider) = provider {
         let environment = ort::init().build()?;
-        for n in [1, 2, 4, 8] {
+        for n in PROMPT_COUNTS {
             let mut group = cases
                 .iter()
                 .filter(|case| case["refs"].as_array().is_some_and(|refs| refs.len() == n))
