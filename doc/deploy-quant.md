@@ -31,12 +31,12 @@
 
 2026-12-03 臺北時間的稽核以 `pip-audit 2.10.1` 和 `cargo-audit 0.23.0` 執行。
 
-| 稽核 | 唯一 CVE | 去重公告 | 嚴重度分布與範圍 |
-| --- | ---: | ---: | --- |
-| pip-audit（PyPI） | 98 | 100 | 98 個 CVE 與 100 筆公告均未分級，PyPI 來源未提供分級欄位 |
-| cargo audit（RustSec） | 0 | 0 | 各級 0，另有一筆 yanked 警告 |
+| 語言層稽核 | 唯一 CVE／去重公告 | 覆蓋範圍（均排除 OS 與原生函式庫） | 資料庫與嚴重度 |
+| --- | ---: | --- | --- |
+| pip-audit（PyPI） | 98／100 | 126/134 個 pip 可見套件，含整包 Conda 環境的套件管理工具。跳過 8 個：`torch`、`torchvision`、`torchaudio`（CUDA builds），以及 `conda`、`conda-build`、`conda-libmamba-solver`、`libmambapy`、`menuinst` | API 未提供快照版本或分級。98 個 CVE 與 100 筆公告均未分級，結果隨掃描時間變動 |
+| cargo audit（RustSec） | 0／0 | 掃描 46 筆 lockfile 依賴，涵蓋此目標的 25 個 normal 依賴 crate。0 僅適用於本次 RustSec 掃描 | `95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b`，共 1,596 筆公告，各級 0，另有 `pin-project-lite 0.2.18` 的 yanked 警告 |
 
-Python 134 個套件中，126 個有稽核結果，8 個因 PyPI 找不到指定版本而跳過。跳過項目包含 `torch`、`torchvision`、`torchaudio` 的 CUDA builds，以及 `conda`、`conda-build`、`conda-libmamba-solver`、`libmambapy`、`menuinst`。PyPI advisory API 沒有在回應中提供資料庫快照版本。RustSec 為 `95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b`，資料庫含 1,596 筆公告，掃描 lockfile 的 46 筆依賴。yanked 警告來自 `pin-project-lite 0.2.18`。本次沒有執行 Trivy 或 Grype，兩組數據的範圍是套件和 crate，映像 OS 與原生函式庫沒有 CVE 掃描結果。
+Python 的公告含 `pip`、`setuptools`、`wheel` 等套件管理或打包工具。日誌記錄的兩組 CVE 數適用於各自的語言層覆蓋範圍。
 
 指令為 `just deploy-quant-audit`。產物為 `output/i44/{pip,cargo}-audit.json`、`audit-date.txt`、`rustsec-revision.txt` 和對應日誌。
 
