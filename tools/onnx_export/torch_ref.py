@@ -21,12 +21,18 @@ def capture_reference(ref, target, refs, masks):
     return result["mask"][0], pred[:1, :, pred.shape[2] // 2:, :].cpu().numpy()
 
 
+def configure_reference_precision(precision):
+    # backend 的 fp32 模式保留 cuDNN 預設的 TF32；驗證參考值需使用純 FP32。
+    torch.backends.cudnn.allow_tf32 = precision == "tf32"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sweep", action="store_true")
     args = parser.parse_args()
     precision = os.environ.get("SEGGPT_PRECISION", "fp32")
     ref = backend()
+    configure_reference_precision(precision)
     if not str(ref.service._device).startswith("cuda"):
         raise RuntimeError("PyTorch 參考推論需要 CUDA")
     print(torch.cuda.get_device_name(), precision, flush=True)
