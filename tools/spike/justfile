@@ -22,5 +22,5 @@ onnx-torch-ref prec *args:
 onnx-ort-py *args:
     {{i35_container}} {{i35_gpu}} {{i35_image}} bash {{i35_tools}}/ort-env.sh {{i35_tools}}/ort_py.py {{args}}
 
-onnx-compare:
-    {{i35_container}} {{i35_image}} python {{i35_tools}}/compare.py
+onnx-compare *args:
+    {{i35_container}} {{i35_image}} python {{i35_tools}}/compare.py {{args}}
