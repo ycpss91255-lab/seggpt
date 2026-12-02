@@ -11,7 +11,8 @@ mkdir -p "$crate/src/bin" "$out/binaries"
 cp tools/deploy_quant/worker.rs "$crate/src/bin/deploy_quant.rs"
 docker run --rm -v "$workspace:/ws" -w "/ws/${crate#"$workspace"/}" \
     -e CARGO_HOME=/ws/.cache/i44-cargo -e CARGO_TARGET_DIR=/ws/.cache/i44-target \
-    -e RUSTUP_HOME=/opt/rustup seggpt-rust-spike:local bash -euc '
+    -e RUSTUP_HOME=/ws/.cache/i44-rustup seggpt-rust-spike:local bash -euc '
+    rustc --version
     cargo build --locked --release --bin deploy_quant
     cp "$CARGO_TARGET_DIR/release/deploy_quant" /ws/output/i44/binaries/
     strip /ws/output/i44/binaries/deploy_quant
