@@ -53,3 +53,18 @@ def test_rust_comparison_can_use_archived_run(tmp_path, monkeypatch):
     assert compare.result_path("rust-cuda", "case", archive) == archive / "rust-cuda/case"
     assert compare.result_path("ort-py", "case", archive) == output / "ort-py/case"
     assert compare.result_path("rust-cuda", "case", None) == output / "rust-cuda/case"
+
+
+def test_summary_documents_latency_boundaries_and_comparability():
+    from pathlib import Path
+
+    from compare import markdown
+
+    summary = markdown({"hmbb": {"variants": {}}}, {}, {}, {}, Path("/ws/output"))
+    assert "## 延遲計時範圍" in summary
+    for detail in (
+        "`SegGPTBackend.infer()`", "`service.prompt()`", "GPU 同步",
+        "`inputs()`", "`session.run()`", "H2D/D2H", "`postprocess()`",
+        "同一實作", "不可直接當作模型速度差",
+    ):
+        assert detail in summary
