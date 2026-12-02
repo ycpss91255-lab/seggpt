@@ -1,0 +1,56 @@
+i35_source := source_directory()
+i35_repo := clean(i35_source / "../..")
+i35_workspace := shell('''
+    set -eu
+    if [ -n "${SEGGPT_WORKSPACE:-}" ]; then
+        realpath "$SEGGPT_WORKSPACE"
+        exit
+    fi
+    directory=$1
+    while [ "$directory" != / ]; do
+        if [ -d "$directory/data/testset" ] || [ -d "$directory/data/davis" ] || [ -f "$directory/model/seggpt_vit_large.pth" ]; then
+            printf '%s\n' "$directory"
+            exit
+        fi
+        directory=$(dirname "$directory")
+    done
+    printf '%s\n' "$1"
+''', i35_repo)
+i35_relative := shell('''
+    set -eu
+    relative=$(realpath --relative-to="$1" "$2")
+    case "$relative" in
+        ..|../*) echo "checkout 必須位於 SEGGPT_WORKSPACE 內" >&2; exit 1 ;;
+    esac
+    printf '%s\n' "$relative"
+''', i35_workspace, i35_repo)
+i35_checkout := clean("/ws" / i35_relative)
+i35_tools := "tools/onnx_export"
+i35_container := 'docker run --rm --user 0 -v "' + i35_workspace + ':/ws" -w "' + i35_checkout + '" -e SEGGPT_WORKSPACE=/ws -e PYTHONDONTWRITEBYTECODE=1 -e XDG_CACHE_HOME=/ws/.cache -e TMPDIR=/ws/.cache -e "PYTHONPATH=' + i35_checkout + '/src:' + i35_checkout + '/tools/onnx_export"'
+i35_gpu := "--device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib"
+i35_image := "seggpt-rust-spike:local"
+
+onnx-build-image:
+    docker build -t {{i35_image}} -f "{{i35_source}}/Dockerfile" "{{i35_source}}"
+
+[private]
+_onnx-cache:
+    mkdir -p "{{i35_workspace}}/.cache"
+
+onnx-test *args: _onnx-cache
+    {{i35_container}} -e OMP_NUM_THREADS=2 {{i35_image}} bash -ec 'if ! python -c "import pytest"; then python -m pip install --no-cache-dir pytest==9.2.0; fi; exec python -m pytest -p no:cacheprovider "$@"' _ {{i35_tools}}/tests {{args}}
+
+onnx-testset: _onnx-cache
+    {{i35_container}} {{i35_image}} python {{i35_tools}}/make_testset.py
+
+onnx-export n: _onnx-cache
+    {{i35_container}} {{i35_gpu}} {{i35_image}} python {{i35_tools}}/export_onnx.py --n {{n}}
+
+onnx-torch-ref prec *args: _onnx-cache
+    {{i35_container}} {{i35_gpu}} -e SEGGPT_PRECISION={{prec}} {{i35_image}} python {{i35_tools}}/torch_ref.py {{args}}
+
+onnx-ort-py *args: _onnx-cache
+    {{i35_container}} {{i35_gpu}} {{i35_image}} bash {{i35_tools}}/ort-env.sh {{i35_tools}}/ort_py.py {{args}}
+
+onnx-compare *args: _onnx-cache
+    {{i35_container}} {{i35_image}} python {{i35_tools}}/compare.py {{args}}
