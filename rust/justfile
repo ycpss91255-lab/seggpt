@@ -22,9 +22,9 @@ run ep *args: build
     mkdir -p "{{workspace}}/output/rust-$1"
     {{container}} bash ../ort-env.sh {{runner}} --dump-preproc --ep "$@" 2>&1 | tee "{{workspace}}/output/rust-$1/run.log"
 
-sweep ep: build
+sweep ep n="": build
     mkdir -p "{{workspace}}/output/rust-$1"
-    {{container}} bash ../ort-env.sh {{runner}} --ep "$1" --sweep 2>&1 | tee "{{workspace}}/output/rust-$1/sweep.log"
+    args=(); suffix=""; if [[ -n "$2" ]]; then args+=(--n "$2"); suffix="-n$2"; fi; {{container}} bash ../ort-env.sh {{runner}} --ep "$1" --sweep "${args[@]}" 2>&1 | tee "{{workspace}}/output/rust-$1/sweep$suffix.log"
 
 compare:
     {{container}} python ../../tools/rust_compare/compare.py
