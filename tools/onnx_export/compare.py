@@ -143,7 +143,7 @@ def aggregate(results):
     return groups
 
 
-def markdown(results, groups, sweep, errors, rust_output):
+def markdown(results, groups, sweep, errors, rust_output, unverified_sweep=()):
     lines = ["# SegGPT Rust 推論 spike 實驗摘要", "",
              "各組延遲以該組所有案例的計時樣本取中位數，單位為 ms。"
              "每案例 warmup 3 次，計時 10 次。hmbb 的 GT IoU 沿用 repo 的尺寸對齊做法。",
@@ -193,11 +193,17 @@ def markdown(results, groups, sweep, errors, rust_output):
               "",
               "| N | 變體 | prompt | session | 端到端 | raw 最大絕對差 |",
               "|---:|---|---:|---:|---:|---:|"]
+    if unverified_sweep:
+        lines.insert(-2, "標為不可信的延遲缺少無其他推論負載的 GPU 量測。")
+        lines.insert(-2, "")
     for n, variants in sweep.items():
         for variant, row in variants.items():
-            lines.append(f"| {n} | {variant} | {fmt(row['median_ms'], 'prompt_ms')} | "
-                         f"{fmt(row['median_ms'], 'session_ms')} | "
-                         f"{fmt(row['median_ms'], 'end_to_end_ms')} | {fmt(row, 'max_pred_abs')} |")
+            median_ms = row["median_ms"]
+            suffix = "（不可信）" if f"{variant}:{n}" in unverified_sweep else ""
+            timings = [fmt(median_ms, key) + (suffix if key in median_ms else "")
+                       for key in ("prompt_ms", "session_ms", "end_to_end_ms")]
+            lines.append(f"| {n} | {variant} | " + " | ".join(timings)
+                         + f" | {fmt(row, 'max_pred_abs')} |")
     lines += ["", "## 完整性", ""]
     for variant in VARIANTS:
         missing = [case for case, row in results.items() if variant not in row["variants"]]
@@ -222,7 +228,10 @@ def markdown(results, groups, sweep, errors, rust_output):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rust-output-root", type=Path, default=OUTPUT)
-    rust_output = parser.parse_args().rust_output_root
+    parser.add_argument("--unverified-sweep", action="append", default=[],
+                        choices=[f"{variant}:{n}" for variant in VARIANTS for n in (1, 2, 4, 8)])
+    args = parser.parse_args()
+    rust_output = args.rust_output_root
     results = {case["id"]: summarize_case(case, rust_output) for case in cases()}
     sweep_results = {case["id"]: summarize_case(case, rust_output) for case in cases(sweep=True)}
     groups = aggregate(results)
@@ -235,8 +244,9 @@ def main():
     directory = OUTPUT / "compare"
     write_json(directory / "summary.json", {"cases": results, "groups": groups,
                                             "sweep_cases": sweep_results, "sweep": sweep,
-                                            "errors": errors, "rust_output_root": str(rust_output)})
-    (directory / "summary.md").write_text(markdown(results, groups, sweep, errors, rust_output))
+                                            "errors": errors, "rust_output_root": str(rust_output),
+                                            "unverified_sweep": args.unverified_sweep})
+    (directory / "summary.md").write_text(markdown(results, groups, sweep, errors, rust_output, args.unverified_sweep))
 
 
 if __name__ == "__main__":
