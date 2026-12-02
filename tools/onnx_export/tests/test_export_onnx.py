@@ -42,3 +42,40 @@ def test_wrapper_matches_small_seggpt_on_cpu(n, merge):
         expected = model.unpatchify(patches)[:1, :, 32:]
         actual = Inference(model, n, side=32)(images, masks)
     torch.testing.assert_close(actual, expected)
+
+
+def test_exported_ensemble_runs_in_ort(tmp_path):
+    import subprocess
+
+    import numpy as np
+
+    from export_onnx import Inference, export_graph
+    from seggpt.runtime.services.seggpt_model import SegGPT
+
+    torch.manual_seed(1)
+    model = SegGPT(img_size=(64, 32), embed_dim=16, num_heads=2,
+                   decoder_embed_dim=8, use_rel_pos=True).eval()
+    images = torch.rand(2, 3, 64, 32)
+    masks = torch.rand_like(images)
+    wrapper = Inference(model, 2, side=32)
+    with torch.no_grad():
+        expected = wrapper(images, masks).numpy()
+
+    graph = tmp_path / "model.onnx"
+    export_graph(wrapper, (images, masks), graph)
+    np.savez(tmp_path / "inputs.npz", images=images.numpy(), masks=masks.numpy())
+    subprocess.run(
+        ["/opt/ort/bin/python", "-c", """
+import numpy as np
+import onnxruntime as ort
+import sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+session = ort.InferenceSession(directory / "model.onnx", providers=["CPUExecutionProvider"])
+with np.load(directory / "inputs.npz") as inputs:
+    pred, = session.run(["pred"], dict(inputs))
+np.save(directory / "pred.npy", pred)
+""", str(tmp_path)],
+        check=True,
+    )
+    np.testing.assert_allclose(np.load(tmp_path / "pred.npy"), expected, atol=2e-6, rtol=1e-5)
