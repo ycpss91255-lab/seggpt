@@ -1,26 +1,34 @@
-i35_checkout := "/ws/.worktrees/i35-onnx-export"
+i35_source := source_directory()
+i35_repo := clean(i35_source / "../..")
+i35_workspace := shell('dir=$(realpath "${SEGGPT_WORKSPACE:-$1}"); if [ -n "${SEGGPT_WORKSPACE:-}" ]; then echo "$dir"; exit; fi; while [ "$dir" != / ]; do if [ -d "$dir/data/davis" ] || [ -f "$dir/model/seggpt_vit_large.pth" ]; then echo "$dir"; exit; fi; dir=$(dirname "$dir"); done; echo "$1"', i35_repo)
+i35_relative := shell('rel=$(realpath --relative-to="$1" "$2"); case "$rel" in ..|../*) echo "checkout 必須位於 SEGGPT_WORKSPACE 內" >&2; exit 1;; esac; echo "$rel"', i35_workspace, i35_repo)
+i35_checkout := clean("/ws" / i35_relative)
 i35_tools := "tools/onnx_export"
-i35_container := 'docker run --rm --user 0 -v "' + justfile_directory() + ':/ws" -w ' + i35_checkout + ' -e PYTHONDONTWRITEBYTECODE=1 -e XDG_CACHE_HOME=/ws/.cache -e TMPDIR=/ws/.cache -e PYTHONPATH=' + i35_checkout + '/src:' + i35_checkout + '/tools/onnx_export:/ws/.cache/i35-pytest'
+i35_container := 'docker run --rm --user 0 -v "' + i35_workspace + ':/ws" -w "' + i35_checkout + '" -e SEGGPT_WORKSPACE=/ws -e PYTHONDONTWRITEBYTECODE=1 -e XDG_CACHE_HOME=/ws/.cache -e TMPDIR=/ws/.cache -e "PYTHONPATH=' + i35_checkout + '/src:' + i35_checkout + '/tools/onnx_export"'
 i35_gpu := "--device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib"
 i35_image := "seggpt-rust-spike:local"
 
 onnx-build-image:
-    docker build -t {{i35_image}} -f .worktrees/i35-onnx-export/tools/spike/Dockerfile .worktrees/i35-onnx-export/tools/spike
+    docker build -t {{i35_image}} -f "{{i35_source}}/Dockerfile" "{{i35_source}}"
 
-onnx-test *args:
-    {{i35_container}} -e OMP_NUM_THREADS=2 {{i35_image}} python -m pytest -p no:cacheprovider {{i35_tools}}/tests {{args}}
+[private]
+_onnx-cache:
+    mkdir -p "{{i35_workspace}}/.cache"
 
-onnx-testset:
+onnx-test *args: _onnx-cache
+    {{i35_container}} -e OMP_NUM_THREADS=2 {{i35_image}} bash -ec 'if ! python -c "import pytest"; then python -m pip install --no-cache-dir pytest==9.2.0; fi; exec python -m pytest -p no:cacheprovider "$@"' _ {{i35_tools}}/tests {{args}}
+
+onnx-testset: _onnx-cache
     {{i35_container}} {{i35_image}} python {{i35_tools}}/make_testset.py
 
-onnx-export n:
+onnx-export n: _onnx-cache
     {{i35_container}} {{i35_gpu}} {{i35_image}} python {{i35_tools}}/export_onnx.py --n {{n}}
 
-onnx-torch-ref prec *args:
+onnx-torch-ref prec *args: _onnx-cache
     {{i35_container}} {{i35_gpu}} -e SEGGPT_PRECISION={{prec}} {{i35_image}} python {{i35_tools}}/torch_ref.py {{args}}
 
-onnx-ort-py *args:
+onnx-ort-py *args: _onnx-cache
     {{i35_container}} {{i35_gpu}} {{i35_image}} bash {{i35_tools}}/ort-env.sh {{i35_tools}}/ort_py.py {{args}}
 
-onnx-compare *args:
+onnx-compare *args: _onnx-cache
     {{i35_container}} {{i35_image}} python {{i35_tools}}/compare.py {{args}}
