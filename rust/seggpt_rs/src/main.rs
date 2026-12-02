@@ -156,7 +156,9 @@ fn create_session(
             .error_on_failure()]
     };
     let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
-    let mut builder = Session::builder(environment)?;
+    let mut builder = Session::builder(environment)?
+        .with_config_entry("session.disable_cpu_ep_fallback", "1")
+        .map_err(|error| error.to_string())?;
     if let Some(profile) = profile {
         let mut prefix = profile.as_os_str().to_os_string();
         prefix.push(format!("-n{n}"));
