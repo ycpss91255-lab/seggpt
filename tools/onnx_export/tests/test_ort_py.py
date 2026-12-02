@@ -49,3 +49,18 @@ def test_large_ort_sweep_uses_bounded_cuda_allocation(monkeypatch):
         return Session()
 
     ort_py.cuda_session(factory, "seggpt_n4.onnx", n=4)
+
+
+def test_n8_sweep_caps_workspace_on_16_gib_gpu():
+    from ort_py import cuda_session
+
+    class Session:
+        def __init__(self, path, providers):
+            self.options = providers[0][1]
+
+        def get_providers(self):
+            return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+    session = cuda_session(Session, "seggpt_n8.onnx", n=8)
+    assert session.options["cudnn_conv_use_max_workspace"] == "0"
+    assert session.options["gpu_mem_limit"] == str(15 * 1024**3)
