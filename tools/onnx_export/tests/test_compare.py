@@ -42,3 +42,14 @@ def test_rust_preproc_compares_raw_rgb_and_mask_pixels(tmp_path):
         "ref-0.rgb": 0,
         "mask-0.u8": 1,
     }
+
+
+def test_rust_comparison_can_use_archived_run(tmp_path, monkeypatch):
+    import compare
+
+    output = tmp_path / "output"
+    archive = tmp_path / "archive"
+    monkeypatch.setattr(compare, "OUTPUT", output)
+    assert compare.result_path("rust-cuda", "case", archive) == archive / "rust-cuda/case"
+    assert compare.result_path("ort-py", "case", archive) == output / "ort-py/case"
+    assert compare.result_path("rust-cuda", "case", None) == output / "rust-cuda/case"
