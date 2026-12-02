@@ -2,15 +2,15 @@
 
 2026-12-03（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、linux/amd64 執行。Python 使用 PyTorch 2.7.1+cu128 的 `SegGPTBackend`。repo 的 FastAPI runtime stage 尚未啟用，本次映像直接啟動 backend，未包含 HTTP 服務。Rust 使用 #43 的 `857095f93e440d23160f073ec117834131214219`、`ort 2.0.0-rc.15` 和 ONNX Runtime 1.31.1。
 
-## 映像大小與依賴
+## 映像大小與依賴（基線不對等）
 
-| 量測項目 | Python | Rust |
+| 量測項目 | Python 上游 PyTorch／Conda | Rust Ubuntu／手選函式庫 |
 | --- | ---: | ---: |
 | Docker 本機映像大小（`docker image inspect` 的 Size） | 12.249 GB | 6.149 GB |
 | Docker 回報的壓縮內容大小（`docker image ls`，四捨五入） | 4.29 GB | 2.37 GB |
 | Python／Rust 套件或 crate | 134 套件 | 26 crate（含本體，25 依賴） |
 
-Rust 映像的 Docker 本機占用比 Python 少 49.8%。模型權重與影像以相同的 workspace 掛載提供。Python 使用上游 PyTorch CUDA runtime，保留其 Conda 環境和隨附套件。Rust 映像以 Ubuntu 24.04 為底，包含已 strip 的執行檔及推論所需的共享函式庫，TensorRT engine 建置資源限定本次 GPU 的 Linux sm_120 與 PTX。
+兩個大小分別衡量上游含 Conda 的 runtime 與手工裁切的 runtime，無法用來推算等效最小映像的大小差距。模型權重與影像以相同的 workspace 掛載提供。Python 使用上游 PyTorch CUDA runtime，保留其 Conda 環境和隨附套件。Rust 映像以 Ubuntu 24.04 為底，包含已 strip 的執行檔及推論所需的共享函式庫，TensorRT engine 建置資源限定本次 GPU 的 Linux sm_120 與 PTX。
 
 | 非零圖層（`docker history` 四捨五入值，十進位 GB） | Python | Rust |
 | --- | ---: | ---: |
