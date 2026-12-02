@@ -74,7 +74,9 @@ def summarize(out):
     own = f"{len(unsafe.splitlines())} 行" if unsafe_status in {"0", "1"} else "缺測"
     deps = "缺測，見工具日誌"
     if cargo_geiger:
-        deps = str(geiger_counts(cargo_geiger))
+        packages = [package for package in cargo_geiger["packages"]
+                    if package["package"]["id"]["name"] != "seggpt_rs"]
+        deps = str(geiger_counts({"packages": packages}))
     row("unsafe", "—", f"crate {own}；依賴 {deps}", "just deploy-quant-audit",
         "project-unsafe.txt / cargo-geiger.json / rust-audit-tools.log")
     samples = data(out, "runtime.json") or []

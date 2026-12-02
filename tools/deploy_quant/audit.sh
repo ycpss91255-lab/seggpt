@@ -9,13 +9,17 @@ docker run --rm -v "$workspace:/ws" -w "$crate" \
     -e CARGO_HOME=/ws/.cache/i44-cargo -e CARGO_TARGET_DIR=/ws/.cache/i44-target \
     seggpt-rust-spike:local bash -uc '
     out=/ws/output/i44
-    cargo tree --locked --edges normal -p seggpt_rs --prefix none --format "{p}" > "$out/cargo-tree.txt"
+    cargo tree --locked --edges normal --no-dedupe -p seggpt_rs --prefix none --format "{p}" > "$out/cargo-tree.txt"
     grep -Enr "\bunsafe\b" --include="*.rs" src > "$out/project-unsafe.txt"
     echo $? > "$out/project-unsafe.exit"
     for tool in audit geiger; do
+        case "$tool" in
+            audit) version=0.23.0; features=() ;;
+            geiger) version=0.13.0; features=(--features vendored-openssl) ;;
+        esac
         path="$CARGO_HOME/bin/cargo-$tool"
         if [[ ! -x "$path" ]]; then
-            CARGO_TARGET_DIR=/ws/.cache/i44-tool-target cargo install --locked "cargo-$tool" \
+            CARGO_TARGET_DIR=/ws/.cache/i44-tool-target cargo install --locked --jobs 4 --version "$version" "${features[@]}" "cargo-$tool" \
                 > "$out/cargo-$tool-install.log" 2>&1 || continue
         fi
         "$path" --version
@@ -23,7 +27,8 @@ docker run --rm -v "$workspace:/ws" -w "$crate" \
             "$path" audit --db /ws/.cache/i44-advisory-db --json \
                 > "$out/cargo-audit.json" 2> "$out/cargo-audit.log"
             echo $? > "$out/cargo-audit.exit"
-            git -C /ws/.cache/i44-advisory-db rev-parse HEAD > "$out/rustsec-revision.txt"
+            python -c "import json,sys; print(json.load(sys.stdin)[\"database\"][\"last-commit\"])" \
+                < "$out/cargo-audit.json" > "$out/rustsec-revision.txt"
         else
             "$path" geiger --output-format Json --locked \
                 > "$out/cargo-geiger.json" 2> "$out/cargo-geiger.log"
@@ -37,7 +42,7 @@ docker run --rm -v "$workspace:/ws" -e PIP_CACHE_DIR=/ws/.cache/i44-pip \
     out=/ws/output/i44
     python -m venv /ws/.cache/i44-audit
     audit=/ws/.cache/i44-audit/bin
-    "$audit/pip" install pip-audit
+    "$audit/pip" install pip-audit==2.10.1
     "$audit/pip-audit" --version
     "$audit/python" -c "import json,sys; print(*[p[\"name\"]+\"==\"+p[\"version\"] for p in json.load(sys.stdin)], sep=chr(10))" \
         < "$out/pip-list.json" > "$out/python-pins.txt"
