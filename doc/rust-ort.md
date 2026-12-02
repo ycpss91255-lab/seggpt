@@ -1,6 +1,6 @@
 # SegGPT Rust ORT 推論
 
-在 workspace 根目錄執行以下指令。若 workspace 的 justfile 尚未載入模組，加入 `mod rust ".worktrees/i36-rust-ort/rust/justfile"`，或直接使用 `just --justfile rust/justfile <recipe>`。模組預設使用 `/home/cyc/seggpt_ws`，其他 workspace 路徑可用 `SEGGPT_WORKSPACE` 指定。
+在 workspace 根目錄執行以下指令。若 workspace 的 justfile 尚未載入模組，加入 `mod rust ".worktrees/i36-rust-ort/rust/justfile"`。也可以在 worktree 根目錄執行 `just --justfile rust/justfile <recipe>`。模組預設使用 `/home/cyc/seggpt_ws`，其他 workspace 路徑可用 `SEGGPT_WORKSPACE` 指定。
 
 ```sh
 just rust test
@@ -20,7 +20,7 @@ just rust compare
 
 使用 `seggpt-rust-spike:local`。第一次執行 Cargo 時，容器會在 workspace 的 `.cache/rustup` 快取 Rust 1.92.0。ORT 動態函式庫由 `rust/ort-env.sh` 從容器的 `/opt/ort` 環境載入。
 
-從 #35 取得 `data/testset`、`output/onnx/seggpt_n{1,2,4,8}.onnx`、`output/torch-fp32`、`output/torch-tf32` 以及現有的 `output/ort-py`。請依序在同一張 GPU 執行各 EP 與 sweep。TensorRT 若發生錯誤，保留 `output/rust-tensorrt/run.log` 或 `sweep.log` 的完整訊息。
+從 #35 取得 `data/testset`、`output/onnx/seggpt_n{1,2,4,8}.onnx`、`output/torch-fp32`、`output/torch-tf32` 以及現有的 `output/ort-py`。請依序在同一張 GPU 執行各 EP 與 sweep。可用 `just rust sweep cuda 4` 單獨量測 N=4，並將日誌保存為 `sweep-n4.log`。TensorRT 若發生錯誤，保留 `output/rust-tensorrt/run.log` 或對應的 sweep 日誌。
 
 正式推論將二值遮罩、little-endian 的 raw f32 預測及 10 次延遲寫到 `output/rust-<EP>/<case-id>/`。計時前暖機 3 次，端到端時間從已解碼的影像開始，測到二值遮罩完成。另有 `session.run` 計時，不含建立 tensor view 的時間。
 
