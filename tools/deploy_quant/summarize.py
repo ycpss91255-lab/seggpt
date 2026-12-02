@@ -61,7 +61,9 @@ def summarize(out):
     pip = read(out, "pip-list.json")
     crates = read(out, "cargo-tree.txt")
     tree = "\n".join(line.split(" (", 1)[0] for line in crates.splitlines())
-    row("依賴數量", pip_count(pip) if pip else "缺測", crate_count(tree) if crates else "缺測",
+    python_deps = f"{pip_count(pip)} 個 pip 可見套件（含 Conda 工具）" if pip else "缺測"
+    rust_deps = f"{crate_count(tree)} 個唯一 normal crate（含本體）" if crates else "缺測"
+    row("依賴盤點（不可直接比值，不含系統套件與原生函式庫）", python_deps, rust_deps,
         "just deploy-quant-build-rust && just deploy-quant-inventory",
         "pip-list.json / cargo-tree.txt / *-native-libraries.txt")
     row("漏洞", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
