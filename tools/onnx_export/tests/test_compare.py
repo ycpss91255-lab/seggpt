@@ -79,3 +79,16 @@ def test_workspace_location_can_be_set_independently_of_checkout(tmp_path, monke
     independent_checkout = tmp_path / "another" / "folder" / "checkout"
     monkeypatch.setenv("SEGGPT_WORKSPACE", str(tmp_path))
     assert workspace_root(independent_checkout) == tmp_path
+
+
+def test_summary_labels_unverified_n8_latency_in_the_sweep_table():
+    from pathlib import Path
+
+    from compare import markdown
+
+    stats = {"median_ms": {"prompt_ms": 1950, "end_to_end_ms": 2322}, "max_pred_abs": 0.1}
+    sweep = {4: {"torch-tf32": stats}, 8: {"torch-tf32": stats}}
+    summary = markdown({"hmbb": {"variants": {}}}, {}, sweep, {}, Path("/ws/output"),
+                       unverified_sweep=("torch-tf32:8",))
+    assert "| 4 | torch-tf32 | 1950 | — | 2322 |" in summary
+    assert "| 8 | torch-tf32 | 1950（不可信） | — | 2322（不可信） |" in summary
