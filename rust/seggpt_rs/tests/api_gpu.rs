@@ -52,16 +52,15 @@ fn api_golden_gpu() {
     let data = Path::new(&workspace).join("data/testset");
     let output = Path::new(&workspace).join("output/i39");
     let mut cases: Vec<Value> =
-        serde_json::from_slice(&fs::read(data.join("cases.json")).unwrap()).unwrap();
-    let mut extra = cases
-        .iter()
-        .find(|case| case["refs"].as_array().unwrap().len() == 1)
-        .unwrap()
-        .clone();
-    let example = extra["refs"][0].clone();
-    extra["refs"] = Value::Array(vec![example; 3]);
-    extra["id"] = "sweep-n3".into();
-    cases.push(extra);
+        serde_json::from_slice(&fs::read(output.join("cases.json")).unwrap()).unwrap();
+    for n in [3, 4, 8] {
+        assert!(
+            cases.iter().any(|case| {
+                case["id"] == format!("sweep-n{n}") && case["refs"].as_array().unwrap().len() == n
+            }),
+            "缺少 N={n} 的 PyTorch FP32 驗收案例"
+        );
+    }
     cases.sort_by_key(|case| case["refs"].as_array().unwrap().len());
 
     let mut model = SegGpt::new(output.join("models"));
@@ -94,11 +93,21 @@ fn api_golden_gpu() {
             };
             let refs = case["refs"].as_array().unwrap();
             let n = refs.len();
-            let classes = if mode == Mode::Semantic || id == "sweep-n3" {
+            let ids: Option<Vec<Vec<i64>>> =
+                serde_json::from_value(case["class_id"].clone()).unwrap();
+            let class_ids: Option<Vec<&[i64]>> = ids
+                .as_ref()
+                .map(|ids| ids.iter().map(Vec::as_slice).collect());
+            let channels = if let Some(ids) = &ids {
+                ids[0].len()
+            } else if mode == Mode::Semantic || case["multiclass"] == true {
                 2
             } else {
                 1
             };
+            let classes = ids.as_ref().map_or(channels, |ids| {
+                (*ids.iter().flatten().max().unwrap() + 1) as usize
+            });
             let images: Vec<_> = refs
                 .iter()
                 .map(|reference| {
@@ -116,17 +125,20 @@ fn api_golden_gpu() {
                 })
                 .collect();
             let shapes: Vec<_> = images.iter().map(rgb_shape).collect();
-            let mask_shapes: Vec<_> = shapes.iter().map(|&[h, w, _]| [classes, h, w]).collect();
+            let mask_shapes: Vec<_> = shapes.iter().map(|&[h, w, _]| [channels, h, w]).collect();
             let mask_values: Vec<Vec<u8>> = masks
                 .iter()
                 .map(|mask| {
                     let mut data = mask.as_raw().clone();
-                    if classes == 2 {
+                    if channels >= 2 {
                         data.extend(
                             mask.as_raw()
                                 .iter()
                                 .map(|&value| if value == 0 { 255 } else { 0 }),
                         );
+                    }
+                    if ids.is_some() {
+                        data.extend(std::iter::repeat_n(255, mask.len()));
                     }
                     data
                 })
@@ -207,7 +219,9 @@ fn api_golden_gpu() {
                 previous_n = n;
             }
 
-            let result = model.infer(target, &refs, &masks, mode, None).unwrap();
+            let result = model
+                .infer(target, &refs, &masks, mode, class_ids.as_deref())
+                .unwrap();
             assert_eq!(result.shape, [classes, target.shape[0], target.shape[1]]);
             assert_eq!(result.class_id, (0..classes as i64).collect::<Vec<_>>());
             assert!(result.gpu_mem_mb > 0.0);
