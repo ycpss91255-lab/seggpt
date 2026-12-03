@@ -1,6 +1,6 @@
 use image::{GrayImage, RgbImage};
 use ort::{ep, session::Session, value::TensorRef};
-use seggpt_rs::{cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask};
+use seggpt_rs::{cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask, MemoryExperiment};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};
@@ -204,11 +204,13 @@ fn create_session(
             .with_log_level(ort::logging::LogLevel::Info)
             .map_err(|error| error.to_string())?;
     }
-    let session = builder
+    let memory = MemoryExperiment::from_env()?;
+    let session = memory.configure(builder)?
         .with_execution_providers(providers)
         .map_err(|error| format!("{provider} N={n}: {error}"))?
         .commit_from_file(path)
         .map_err(|error| format!("{provider} N={n}: {error}"))?;
+    memory.after_load()?;
     Ok(session)
 }
 

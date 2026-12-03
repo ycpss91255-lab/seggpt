@@ -155,3 +155,24 @@ mod api;
 mod onnx;
 pub use api::{Inference, Input, Mode, Pixels};
 pub use onnx::{cuda_provider, SegGpt};
+
+mod memory;
+pub use memory::MemoryExperiment;
+
+#[cfg(test)]
+mod memory_experiment_tests {
+    use super::MemoryExperiment;
+
+    #[test]
+    fn parses_a_single_experiment_and_defaults_to_baseline() {
+        assert_eq!(MemoryExperiment::parse(None).unwrap(), MemoryExperiment::Baseline);
+        for (name, expected) in [
+            ("trim", MemoryExperiment::Trim),
+            ("no-cpu-arena", MemoryExperiment::NoCpuArena),
+            ("no-memory-pattern", MemoryExperiment::NoMemoryPattern),
+        ] {
+            assert_eq!(MemoryExperiment::parse(Some(name)).unwrap(), expected);
+        }
+        assert!(MemoryExperiment::parse(Some("trim,no-cpu-arena")).is_err());
+    }
+}
