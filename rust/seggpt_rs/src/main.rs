@@ -168,6 +168,14 @@ fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static 
     (cache, options)
 }
 
+fn resolve_model_path(kind: Provider, directory: Option<&Path>, n: usize) -> Result<PathBuf> {
+    if kind == Provider::TensorRtMixed && directory.is_none() {
+        return Err("tensorrt-mixed 需要 --model-dir".into());
+    }
+    Ok(directory.unwrap_or_else(|| Path::new("/ws/output/onnx"))
+        .join(format!("seggpt_n{n}.onnx")))
+}
+
 fn create_session(
     environment: &ort::environment::Environment,
     provider: &str,
@@ -194,8 +202,7 @@ fn create_session(
             .build()
             .error_on_failure()]
     };
-    let path = model_dir.unwrap_or_else(|| Path::new("/ws/output/onnx"))
-        .join(format!("seggpt_n{n}.onnx"));
+    let path = resolve_model_path(kind, model_dir, n)?;
     let mut builder = Session::builder(environment)?
         .with_config_entry("session.disable_cpu_ep_fallback", "1")
         .map_err(|error| error.to_string())?;
@@ -295,9 +302,7 @@ fn main() -> Result<()> {
     match provider.as_deref().map(parse_ep).transpose()? {
         Some(Provider::Cuda | Provider::CudaTf32) => {}
         Some(kind) => {
-            if kind == Provider::TensorRtMixed && model_dir.is_none() {
-                return Err("tensorrt-mixed 需要 --model-dir".into());
-            }
+            resolve_model_path(kind, model_dir.as_deref(), 1)?;
             std::env::set_var("NVIDIA_TF32_OVERRIDE", "0");
         }
         None if dump => {}
