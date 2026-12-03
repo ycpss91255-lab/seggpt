@@ -43,4 +43,5 @@ for n in 1 2; do
     fi
     "$runner" --ep "$ep" --engine-cache "$scratch" --n "$n" "${model[@]}" \
         --output "$out" 2>&1 | tee "$out/run-n$n.log"
+    python tools/fp16_mixed/inspect_engine.py "$scratch" "$n" "$out/layer-info-n$n.json"
 done

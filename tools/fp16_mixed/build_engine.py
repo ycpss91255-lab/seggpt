@@ -96,6 +96,7 @@ def main():
 
     config = builder.create_builder_config()
     config.clear_flag(trt.BuilderFlag.TF32)
+    config.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
     start = perf_counter()
     engine = builder.build_serialized_network(network, config)
     elapsed = perf_counter() - start
