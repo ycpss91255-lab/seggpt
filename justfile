@@ -48,8 +48,13 @@ rust-runtime-smoke $model_dir:
 rust-memory-baseline samples="3":
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant python3 tools/rust_memory/baseline.py --samples "{{samples}}"
 
+rust-memory-python-ort-pair samples="3":
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant \
+        python3 tools/rust_memory/baseline.py --python-ort-pair --samples "{{samples}}"
+
 rust-memory-summary:
-    workspace=$(bash {{tools}}/workspace.sh);         PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54/baseline.json"
+    workspace=$(bash {{tools}}/workspace.sh); \
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54/baseline.json"
 
 rust-memory-build:
     bash tools/rust_memory/build.sh
@@ -58,7 +63,12 @@ rust-memory-experiment name *options:
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant python3 tools/rust_memory/experiment.py "{{name}}" {{options}}
 
 rust-memory-verify name:
-    workspace=$(bash {{tools}}/workspace.sh);         checkout="/ws/$(realpath --relative-to="$workspace" .)";         docker run --rm --network none -v "$workspace:/ws"             -e PYTHONDONTWRITEBYTECODE=1 -e SEGGPT_WORKSPACE=/ws             -e "PYTHONPATH=$checkout/tools/onnx_export"             seggpt-rust-spike:local python "$checkout/tools/rust_memory/verify.py" "/ws/output/i54/{{name}}"
+    workspace=$(bash {{tools}}/workspace.sh); \
+        checkout="/ws/$(realpath --relative-to="$workspace" .)"; \
+        docker run --rm --network none -v "$workspace:/ws" \
+            -e PYTHONDONTWRITEBYTECODE=1 -e SEGGPT_WORKSPACE=/ws \
+            -e "PYTHONPATH=$checkout/tools/onnx_export" \
+            seggpt-rust-spike:local python "$checkout/tools/rust_memory/verify.py" "/ws/output/i54/{{name}}"
 
 rust-memory-prebuild:
     bash tools/rust_memory/prebuild.sh
@@ -70,7 +80,8 @@ rust-memory-deployment *options:
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant python3 tools/rust_memory/deployment.py {{options}}
 
 rust-memory-experiment-summary:
-    workspace=$(bash {{tools}}/workspace.sh);         PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54" --experiments
+    workspace=$(bash {{tools}}/workspace.sh); \
+        PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54" --experiments
 
 rust-memory-scan label image:
     bash tools/rust_memory/scan.sh "{{label}}" "{{image}}"
