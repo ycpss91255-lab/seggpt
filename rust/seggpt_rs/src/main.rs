@@ -361,3 +361,26 @@ mod tests {
         assert!(eight.contains("cudnn_conv_use_max_workspace"));
     }
 }
+
+#[cfg(test)]
+mod precision_tests {
+    use super::{parse_ep, tensorrt_provider, Provider};
+
+    #[test]
+    fn parses_experimental_tensorrt_providers() {
+        assert_eq!(parse_ep("tensorrt-fp16-layernorm").unwrap(), Provider::TensorRtLayerNorm);
+        assert_eq!(parse_ep("tensorrt-mixed").unwrap(), Provider::TensorRtMixed);
+        assert!(parse_ep("tensorrt-unknown").is_err());
+    }
+
+    #[test]
+    fn sets_layernorm_fallback_and_separates_engine_caches() {
+        let (cache, options) = tensorrt_provider("tensorrt-fp16-layernorm", 1, false);
+        assert_ne!(cache, tensorrt_provider("tensorrt-fp16", 1, false).0);
+        let options = format!("{options:?}");
+        assert!(options.contains(r#""trt_fp16_enable": "true""#));
+        assert!(options.contains(r#""trt_layer_norm_fp32_fallback": "true""#));
+        let (_, mixed) = tensorrt_provider("tensorrt-mixed", 1, false);
+        assert!(format!("{mixed:?}").contains(r#""trt_fp16_enable": "false""#));
+    }
+}
