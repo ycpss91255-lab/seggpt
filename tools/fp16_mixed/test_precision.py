@@ -32,3 +32,14 @@ class PrecisionTests(unittest.TestCase):
         })
         with self.assertRaises(ValueError):
             parse_policy("unknown")
+
+    def test_early_mlp_policy_leaves_all_attention_and_patch_embedding_in_fp32(self):
+        paths = [
+            "/model/blocks.0/mlp/fc1/MatMul",
+            "/model/blocks.11/mlp/fc2/MatMul",
+            "/model/blocks.12/mlp/fc1/MatMul",
+            "/model/blocks.0/attn/qkv/MatMul",
+            "/model/patch_embed/proj/Conv",
+        ]
+        nodes = [SimpleNamespace(name=path, op_type=path.rsplit("/", 1)[1]) for path in paths]
+        self.assertEqual(fp16_nodes(nodes, parse_policy("early-mlp-fp16")), set(paths[:2]))
