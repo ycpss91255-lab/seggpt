@@ -69,7 +69,7 @@ pub(crate) fn semantic_argmin(
 pub(crate) fn class_ids(
     counts: &[usize],
     supplied: Option<&[&[i64]]>,
-) -> Result<(usize, Vec<Vec<i64>>), String> {
+) -> std::result::Result<(usize, Vec<Vec<i64>>), String> {
     if let Some(ids) = supplied {
         if ids.len() != counts.len() || !ids.iter().zip(counts).all(|(ids, &count)| ids.len() == count) {
             return Err("class_id 必須對應每張參考遮罩的通道數".into());
@@ -106,7 +106,7 @@ pub struct Input<'a> {
     pub data: Pixels<'a>,
 }
 
-fn check_data(input: Input<'_>) -> Result<(), String> {
+fn check_data(input: Input<'_>) -> std::result::Result<(), String> {
     let length = match input.data {
         Pixels::U8(values) => values.len(),
         Pixels::Bool(values) => values.len(),
@@ -124,7 +124,7 @@ fn check_data(input: Input<'_>) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn image_dimensions(input: Input<'_>) -> Result<(usize, usize), String> {
+pub(crate) fn image_dimensions(input: Input<'_>) -> std::result::Result<(usize, usize), String> {
     let &[height, width, 3] = input.shape else {
         return Err(format!("影像需為 (H, W, 3)，收到 {:?}", input.shape));
     };
@@ -135,7 +135,7 @@ pub(crate) fn image_dimensions(input: Input<'_>) -> Result<(usize, usize), Strin
     Ok((width, height))
 }
 
-pub(crate) fn mask_channels(input: Input<'_>, dimensions: (usize, usize)) -> Result<usize, String> {
+pub(crate) fn mask_channels(input: Input<'_>, dimensions: (usize, usize)) -> std::result::Result<usize, String> {
     let (channels, height, width) = match *input.shape {
         [height, width] => (1, height, width),
         [channels, height, width] => (channels, height, width),
@@ -159,7 +159,7 @@ pub(crate) fn to_bytes(data: Pixels<'_>) -> std::borrow::Cow<'_, [u8]> {
 pub(crate) fn validate_prompts(
     refs: &[Input<'_>],
     masks: &[Input<'_>],
-) -> Result<Vec<((usize, usize), usize)>, String> {
+) -> std::result::Result<Vec<((usize, usize), usize)>, String> {
     if refs.len() != masks.len() {
         return Err(format!("refs ({}) and masks ({}) length mismatch", refs.len(), masks.len()));
     }
@@ -170,4 +170,126 @@ pub(crate) fn validate_prompts(
         let dimensions = image_dimensions(reference)?;
         Ok((dimensions, mask_channels(mask, dimensions)?))
     }).collect()
+}
+
+use crate::{denormalize, normalize_pairs, postprocess, resize_linear, resize_mask, MEAN, STD};
+use std::{error::Error, time::Instant};
+
+const SIDE: usize = 448;
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Instance,
+    Semantic,
+}
+
+#[derive(Debug)]
+pub struct Inference {
+    /// 連續的 CHW 布林陣列。
+    pub mask: Vec<bool>,
+    pub shape: [usize; 3],
+    pub class_id: Vec<i64>,
+    pub inference_latency_ms: f64,
+    pub gpu_mem_mb: f64,
+}
+
+pub(crate) fn infer_with(
+    target: Input<'_>,
+    refs: &[Input<'_>],
+    masks: &[Input<'_>],
+    mode: Mode,
+    ids: Option<&[&[i64]]>,
+    mut forward: impl FnMut(Mode, usize, &[f32], &[f32]) -> Result<(Vec<f32>, f64)>,
+) -> Result<Inference> {
+    let (width, height) = image_dimensions(target)?;
+    let prompts = validate_prompts(refs, masks)?;
+    let counts: Vec<_> = prompts.iter().map(|&(_, count)| count).collect();
+    let (classes, ids) = class_ids(&counts, ids)?;
+    let pixels = width * height;
+    let len = classes.checked_mul(pixels).ok_or("輸出遮罩尺寸溢位")?;
+    let mut result = Inference {
+        mask: Vec::new(),
+        shape: [classes, height, width],
+        class_id: (0..classes).map(|id| id as i64).collect(),
+        inference_latency_ms: 0.0,
+        gpu_mem_mb: 0.0,
+    };
+    if classes == 0 {
+        return Ok(result);
+    }
+
+    let target = resize_linear(&to_bytes(target.data), width, height, SIDE, SIDE);
+    let start = Instant::now();
+    let refs: Vec<_> = refs.iter().zip(&prompts).map(|(reference, &((w, h), _))| {
+        resize_linear(&to_bytes(reference.data), w, h, SIDE, SIDE)
+    }).collect();
+    let masks: Vec<Vec<Vec<u8>>> = masks.iter().zip(&prompts).map(|(mask, &((w, h), _))| {
+        to_bytes(mask.data).chunks_exact(w * h)
+            .map(|plane| resize_mask(plane, w, h, SIDE, SIDE))
+            .collect()
+    }).collect();
+    let mut predict = |images: &[f32], labels: &[f32]| {
+        let (raw, gpu_mem_mb) = forward(mode, refs.len(), images, labels)?;
+        if raw.len() != 3 * SIDE * SIDE {
+            return Err("ONNX pred 元素數不符".into());
+        }
+        result.gpu_mem_mb = result.gpu_mem_mb.max(gpu_mem_mb);
+        Ok::<_, Box<dyn Error + Send + Sync>>(raw)
+    };
+    match mode {
+        Mode::Instance => {
+            result.mask.try_reserve_exact(len)?;
+            let grouped: Vec<_> = masks.iter().zip(&ids)
+                .map(|(mask, ids)| instance_masks(mask, ids, classes))
+                .collect();
+            for id in 0..classes {
+                let masks: Vec<_> = grouped.iter().map(|mask| mask[id].clone()).collect();
+                let (images, labels) = normalize_pairs(&target, &refs, &masks);
+                let raw = predict(&images, &labels)?;
+                result.mask.extend(postprocess(&raw, SIDE, SIDE, width, height)
+                    .into_iter().map(|value| value != 0));
+            }
+        }
+        Mode::Semantic => {
+            let colors = palette(classes);
+            let masks: Vec<_> = masks.iter().zip(&ids)
+                .map(|(mask, ids)| semantic_colors(mask, ids, &colors))
+                .collect();
+            let (images, labels) = normalize_semantic_pairs(&target, &refs, &masks);
+            let raw = predict(&images, &labels)?;
+            let rgb = denormalize(&raw);
+            let input_pixels = SIDE * SIDE;
+            let scale_x = SIDE as f32 / width as f32;
+            let scale_y = SIDE as f32 / height as f32;
+            let prediction = (0..pixels).map(|index| {
+                let x = (((index % width) as f32 * scale_x) as usize).min(SIDE - 1);
+                let y = (((index / width) as f32 * scale_y) as usize).min(SIDE - 1);
+                let source = y * SIDE + x;
+                [rgb[source], rgb[source + input_pixels], rgb[source + 2 * input_pixels]]
+            });
+            result.mask = semantic_argmin(prediction, &colors[..classes], pixels);
+        }
+    }
+    result.inference_latency_ms = start.elapsed().as_secs_f64() * 1000.0;
+    Ok(result)
+}
+
+fn normalize_semantic_pairs(
+    target: &[u8],
+    refs: &[Vec<u8>],
+    masks: &[Vec<[u8; 3]>],
+) -> (Vec<f32>, Vec<f32>) {
+    let mut images = Vec::with_capacity(2 * refs.len() * target.len());
+    let mut labels = Vec::with_capacity(images.capacity());
+    for (reference, mask) in refs.iter().zip(masks) {
+        for c in 0..3 {
+            let normalize = |value: u8| (f32::from(value) / 255.0 - MEAN[c]) / STD[c];
+            images.extend(reference[c..].iter().step_by(3).copied().map(normalize));
+            images.extend(target[c..].iter().step_by(3).copied().map(normalize));
+            labels.extend(mask.iter().map(|pixel| normalize(pixel[c])));
+            labels.extend(std::iter::repeat_n(normalize(0), mask.len()));
+        }
+    }
+    (images, labels)
 }
