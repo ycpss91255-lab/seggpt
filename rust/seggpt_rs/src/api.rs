@@ -155,3 +155,19 @@ pub(crate) fn to_bytes(data: Pixels<'_>) -> std::borrow::Cow<'_, [u8]> {
         Pixels::Bool(values) => values.iter().map(|&value| if value { 255 } else { 0 }).collect::<Vec<_>>().into(),
     }
 }
+
+pub(crate) fn validate_prompts(
+    refs: &[Input<'_>],
+    masks: &[Input<'_>],
+) -> Result<Vec<((usize, usize), usize)>, String> {
+    if refs.len() != masks.len() {
+        return Err(format!("refs ({}) and masks ({}) length mismatch", refs.len(), masks.len()));
+    }
+    if refs.is_empty() {
+        return Err("至少需要一組 prompt".into());
+    }
+    refs.iter().zip(masks).map(|(&reference, &mask)| {
+        let dimensions = image_dimensions(reference)?;
+        Ok((dimensions, mask_channels(mask, dimensions)?))
+    }).collect()
+}
