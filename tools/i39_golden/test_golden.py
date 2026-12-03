@@ -60,3 +60,27 @@ class GoldenTest(unittest.TestCase):
             for mode in ("instance", "semantic"):
                 for cid in (0, 1):
                     self.assertTrue(any(p.endswith(f"{mode}/sweep-n3/{cid}.png") for p in paths))
+
+    def test_reference_disables_cudnn_tf32_before_reading_cases(self):
+        from unittest.mock import patch
+
+        from golden import reference, torch_model
+
+        cudnn = torch_model.torch.backends.cudnn
+        original = cudnn.allow_tf32
+        marker = RuntimeError("已到達資料集讀取階段")
+
+        def check_precision():
+            self.assertFalse(cudnn.allow_tf32)
+            raise marker
+
+        try:
+            cudnn.allow_tf32 = True
+            with (
+                patch("golden.torch_model.backend"),
+                patch("golden.cases", side_effect=check_precision),
+                self.assertRaisesRegex(RuntimeError, str(marker)),
+            ):
+                reference()
+        finally:
+            cudnn.allow_tf32 = original
