@@ -64,3 +64,20 @@
 **事實**。關閉 CPU arena、memory pattern 或 prepacking，及改用裝置 allocator 存放 initializer，閒置 RSS 的最大降幅只有 0.8 MiB。呼叫 `malloc_trim(0)` 後，閒置匿名頁由 1,364.5 降至 252.8 MiB，減少 1,111.7 MiB。外部權重方案的閒置 RSS 約 540 MiB，推論峰值約 1,144 MiB。已選定的閒置及峰值樣本中，模型映射駐留頁均為 0 MiB。
 
 **推論**。能被 `malloc_trim(0)` 回收的絕大多數差額對應 allocator 已釋放但仍駐留的頁面。外部權重也能降低初始化後的匿名駐留頁，兩個取樣點沒有觀察到常駐的模型檔映射。這兩個時點的結果無法量到載入過程曾映射的頁面，也無法在來源相同的匿名頁中識別每一個配置。
+
+## #53 與 #44 映像差額
+
+從 PR #53 的 head `461a4fa450a149f39cfd9c27eef26f484c9fd088` 讀取 Dockerfile。用 `docker image inspect` 量本機占用、`docker history` 查新增圖層，再從未啟動的暫存容器列出 `/opt` 的檔案與實際位元組。原始清單在 `output/i54/pr53-*` 與 `output/i54/i44-rust-*`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
+
+| 項目（十進位 GB） | #44 Rust | #53 Rust | #53 − #44 |
+|---|---:|---:|---:|
+| Docker 本機占用 | 6.149 | 12.317 | +6.168 |
+| CUDA／cuDNN 檔案 | 2.160 | 2.093 | −0.067 |
+| 其中 cuDNN | 0.940 | 0.873 | −0.067 |
+| ORT 檔案 | 0.314 | 0.314 | 0.000 |
+| TensorRT 檔案 | 1.214 | 4.517 | +3.303 |
+| 其中 Linux builder 資源 | 0.502 | 1.902 | +1.400 |
+| 其中 Windows builder 資源 | 0.000 | 1.903 | +1.903 |
+| 原生函式庫檔案合計 | 3.689 | 6.925 | +3.236 |
+
+**事實**。#53 的 `COPY /native/ /opt/seggpt/` 層為 6.92 GB，#44 分開複製 ORT、CUDA 與 TensorRT。兩個映像的 `libnvinfer.so.10`、`libnvinfer_plugin.so.10`、`libnvonnxparser.so.10` 位元組數相同。#44 的 Linux builder 保留 PTX 和 sm120。#53 再帶入 sm75、sm80、sm86、sm89、sm90、sm100，以及八個以 `libnvinfer_builder_resource_win` 開頭的檔案。映像內的 `/usr/bin`、`/usr/local/bin` 清單未見 Cargo、rustc、gcc、cmake 或 pip，#53 的兩個發布執行檔圖層約 2.85 MB。精簡 Python 的 Docker 本機占用為 10.579 GB。
