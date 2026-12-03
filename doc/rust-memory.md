@@ -107,3 +107,16 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 | 原生函式庫檔案合計 | 3.689 | 6.925 | +3.236 |
 
 **事實**。#53 的 `COPY /native/ /opt/seggpt/` 層為 6.92 GB，#44 分開複製 ORT、CUDA 與 TensorRT。兩個映像的 `libnvinfer.so.10`、`libnvinfer_plugin.so.10`、`libnvonnxparser.so.10` 位元組數相同。#44 的 Linux builder 保留 PTX 和 sm120。#53 再帶入 sm75、sm80、sm86、sm89、sm90、sm100，以及八個以 `libnvinfer_builder_resource_win` 開頭的檔案。映像內的 `/usr/bin`、`/usr/local/bin` 清單未見 Cargo、rustc、gcc、cmake 或 pip，#53 的兩個發布執行檔圖層約 2.85 MB。精簡 Python 的 Docker 本機占用為 10.579 GB。
+
+## #53 瘦身候選驗收
+
+用相同的 #53 映像作檔案來源，分別建立保留 Linux builder 資源，以及供預建 engine 使用的版本。最後 stage 只複製篩選後的檔案系統，因此移除資源的位元組也離開發布圖層。映像大小沿用 #44 的掛載模型口徑，ONNX 與預建 engine 留在工作區。 [Docker 多階段建置](https://docs.docker.com/build/building/multi-stage/) [TensorRT 安裝文件](https://docs.nvidia.com/deeplearning/tensorrt/latest/installing-tensorrt/installing.html)
+
+| 映像 | Docker 本機占用（GB） | TRT builder 資源 | hmbb mIoU | 發布 CLI 的 36 案例 |
+|---|---:|---|---:|---|
+| 精簡 Python（#44） | 10.579 | — | — | PyTorch FP32 參考 |
+| #53 原始 Rust | 12.317 | Linux 八個、Windows 八個 | 0.938383046 | 見 #53 |
+| `seggpt-i54-pr53-linux:local` | 8.715 | Linux 八個 | 0.938383046 | CUDA 36/36 |
+| `seggpt-i54-pr53-prebuilt:local` | 5.113 | 0 個 | 0.938383046 | CUDA 36/36，TensorRT EPContext 36/36 |
+
+候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。36 案例使用映像的發布 `seggpt_rs` 並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。
