@@ -58,9 +58,18 @@ pub(crate) fn semantic_argmin(
     for (index, pixel) in prediction.into_iter().enumerate() {
         let distance = |color: &[u8; 3]| {
             // NumPy 先以 uint8 相減，其 abs 仍保留溢位後的值。
-            pixel.iter().zip(color).map(|(&a, &b)| u16::from(a.wrapping_sub(b))).sum::<u16>()
+            pixel
+                .iter()
+                .zip(color)
+                .map(|(&a, &b)| u16::from(a.wrapping_sub(b)))
+                .sum::<u16>()
         };
-        let closest = colors.iter().enumerate().min_by_key(|(_, color)| distance(color)).unwrap().0;
+        let closest = colors
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, color)| distance(color))
+            .unwrap()
+            .0;
         result[closest * pixels + index] = true;
     }
     result
@@ -71,14 +80,25 @@ pub(crate) fn class_ids(
     supplied: Option<&[&[i64]]>,
 ) -> std::result::Result<(usize, Vec<Vec<i64>>), String> {
     if let Some(ids) = supplied {
-        if ids.len() != counts.len() || !ids.iter().zip(counts).all(|(ids, &count)| ids.len() == count) {
+        if ids.len() != counts.len()
+            || !ids
+                .iter()
+                .zip(counts)
+                .all(|(ids, &count)| ids.len() == count)
+        {
             return Err("class_id 必須對應每張參考遮罩的通道數".into());
         }
-        let max_id = ids.iter().flat_map(|ids| ids.iter().copied()).max().unwrap_or(-1);
+        let max_id = ids
+            .iter()
+            .flat_map(|ids| ids.iter().copied())
+            .max()
+            .unwrap_or(-1);
         let classes = if max_id < 0 {
             0
         } else {
-            usize::try_from(max_id).ok().and_then(|value| value.checked_add(1))
+            usize::try_from(max_id)
+                .ok()
+                .and_then(|value| value.checked_add(1))
                 .ok_or("class_id 超出可表示的類別數")?
         };
         return Ok((classes, ids.iter().map(|ids| ids.to_vec()).collect()));
@@ -117,9 +137,15 @@ fn check_data(input: Input<'_>) -> std::result::Result<(), String> {
             values.len()
         }
     };
-    let expected = input.shape.iter().try_fold(1usize, |size, &dim| size.checked_mul(dim));
+    let expected = input
+        .shape
+        .iter()
+        .try_fold(1usize, |size, &dim| size.checked_mul(dim));
     if expected != Some(length) || length == 0 {
-        return Err(format!("陣列尺寸 {:?} 與資料長度 {length} 不符或為空", input.shape));
+        return Err(format!(
+            "陣列尺寸 {:?} 與資料長度 {length} 不符或為空",
+            input.shape
+        ));
     }
     Ok(())
 }
@@ -135,11 +161,19 @@ pub(crate) fn image_dimensions(input: Input<'_>) -> std::result::Result<(usize, 
     Ok((width, height))
 }
 
-pub(crate) fn mask_channels(input: Input<'_>, dimensions: (usize, usize)) -> std::result::Result<usize, String> {
+pub(crate) fn mask_channels(
+    input: Input<'_>,
+    dimensions: (usize, usize),
+) -> std::result::Result<usize, String> {
     let (channels, height, width) = match *input.shape {
         [height, width] => (1, height, width),
         [channels, height, width] => (channels, height, width),
-        _ => return Err(format!("遮罩需為 (C, H, W) 或 (H, W)，收到 {:?}", input.shape)),
+        _ => {
+            return Err(format!(
+                "遮罩需為 (C, H, W) 或 (H, W)，收到 {:?}",
+                input.shape
+            ))
+        }
     };
     if (width, height) != dimensions {
         return Err("參考影像與遮罩解析度不符".into());
@@ -151,8 +185,16 @@ pub(crate) fn mask_channels(input: Input<'_>, dimensions: (usize, usize)) -> std
 pub(crate) fn to_bytes(data: Pixels<'_>) -> std::borrow::Cow<'_, [u8]> {
     match data {
         Pixels::U8(values) => std::borrow::Cow::Borrowed(values),
-        Pixels::F32(values) => values.iter().map(|value| (value * 255.0) as u8).collect::<Vec<_>>().into(),
-        Pixels::Bool(values) => values.iter().map(|&value| if value { 255 } else { 0 }).collect::<Vec<_>>().into(),
+        Pixels::F32(values) => values
+            .iter()
+            .map(|value| (value * 255.0) as u8)
+            .collect::<Vec<_>>()
+            .into(),
+        Pixels::Bool(values) => values
+            .iter()
+            .map(|&value| if value { 255 } else { 0 })
+            .collect::<Vec<_>>()
+            .into(),
     }
 }
 
@@ -161,15 +203,22 @@ pub(crate) fn validate_prompts(
     masks: &[Input<'_>],
 ) -> std::result::Result<Vec<((usize, usize), usize)>, String> {
     if refs.len() != masks.len() {
-        return Err(format!("refs ({}) and masks ({}) length mismatch", refs.len(), masks.len()));
+        return Err(format!(
+            "refs ({}) and masks ({}) length mismatch",
+            refs.len(),
+            masks.len()
+        ));
     }
     if refs.is_empty() {
         return Err("至少需要一組 prompt".into());
     }
-    refs.iter().zip(masks).map(|(&reference, &mask)| {
-        let dimensions = image_dimensions(reference)?;
-        Ok((dimensions, mask_channels(mask, dimensions)?))
-    }).collect()
+    refs.iter()
+        .zip(masks)
+        .map(|(&reference, &mask)| {
+            let dimensions = image_dimensions(reference)?;
+            Ok((dimensions, mask_channels(mask, dimensions)?))
+        })
+        .collect()
 }
 
 use crate::{denormalize, normalize_pairs, postprocess, resize_linear, resize_mask, MEAN, STD};
@@ -221,14 +270,21 @@ pub(crate) fn infer_with(
 
     let target = resize_linear(&to_bytes(target.data), width, height, SIDE, SIDE);
     let start = Instant::now();
-    let refs: Vec<_> = refs.iter().zip(&prompts).map(|(reference, &((w, h), _))| {
-        resize_linear(&to_bytes(reference.data), w, h, SIDE, SIDE)
-    }).collect();
-    let masks: Vec<Vec<Vec<u8>>> = masks.iter().zip(&prompts).map(|(mask, &((w, h), _))| {
-        to_bytes(mask.data).chunks_exact(w * h)
-            .map(|plane| resize_mask(plane, w, h, SIDE, SIDE))
-            .collect()
-    }).collect();
+    let refs: Vec<_> = refs
+        .iter()
+        .zip(&prompts)
+        .map(|(reference, &((w, h), _))| resize_linear(&to_bytes(reference.data), w, h, SIDE, SIDE))
+        .collect();
+    let masks: Vec<Vec<Vec<u8>>> = masks
+        .iter()
+        .zip(&prompts)
+        .map(|(mask, &((w, h), _))| {
+            to_bytes(mask.data)
+                .chunks_exact(w * h)
+                .map(|plane| resize_mask(plane, w, h, SIDE, SIDE))
+                .collect()
+        })
+        .collect();
     let mut predict = |images: &[f32], labels: &[f32]| {
         let (raw, gpu_mem_mb) = forward(mode, refs.len(), images, labels)?;
         if raw.len() != 3 * SIDE * SIDE {
@@ -240,20 +296,27 @@ pub(crate) fn infer_with(
     match mode {
         Mode::Instance => {
             result.mask.try_reserve_exact(len)?;
-            let grouped: Vec<_> = masks.iter().zip(&ids)
+            let grouped: Vec<_> = masks
+                .iter()
+                .zip(&ids)
                 .map(|(mask, ids)| instance_masks(mask, ids, classes))
                 .collect();
             for id in 0..classes {
                 let masks: Vec<_> = grouped.iter().map(|mask| mask[id].clone()).collect();
                 let (images, labels) = normalize_pairs(&target, &refs, &masks);
                 let raw = predict(&images, &labels)?;
-                result.mask.extend(postprocess(&raw, SIDE, SIDE, width, height)
-                    .into_iter().map(|value| value != 0));
+                result.mask.extend(
+                    postprocess(&raw, SIDE, SIDE, width, height)
+                        .into_iter()
+                        .map(|value| value != 0),
+                );
             }
         }
         Mode::Semantic => {
             let colors = palette(classes);
-            let masks: Vec<_> = masks.iter().zip(&ids)
+            let masks: Vec<_> = masks
+                .iter()
+                .zip(&ids)
                 .map(|(mask, ids)| semantic_colors(mask, ids, &colors))
                 .collect();
             let (images, labels) = normalize_semantic_pairs(&target, &refs, &masks);
@@ -266,7 +329,11 @@ pub(crate) fn infer_with(
                 let x = (((index % width) as f32 * scale_x) as usize).min(SIDE - 1);
                 let y = (((index / width) as f32 * scale_y) as usize).min(SIDE - 1);
                 let source = y * SIDE + x;
-                [rgb[source], rgb[source + input_pixels], rgb[source + 2 * input_pixels]]
+                [
+                    rgb[source],
+                    rgb[source + input_pixels],
+                    rgb[source + 2 * input_pixels],
+                ]
             });
             result.mask = semantic_argmin(prediction, &colors[..classes], pixels);
         }

@@ -1,7 +1,7 @@
 use crate::{api::infer_with, Inference, Input, Mode};
 use ort::{
-    ep,
     environment::Environment,
+    ep,
     memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType},
     session::Session,
     value::TensorRef,
@@ -38,7 +38,10 @@ pub struct SegGpt {
 impl SegGpt {
     /// 模型目錄須有對應的 `instance_n{N}.onnx` 或 `semantic_n{N}.onnx`。
     pub fn new(directory: impl AsRef<Path>) -> Self {
-        Self { directory: directory.as_ref().to_owned(), session: None }
+        Self {
+            directory: directory.as_ref().to_owned(),
+            session: None,
+        }
     }
 
     /// 輸入影像為 HWC RGB，輸入遮罩為 CHW 或 HW。每次推論獨立處理 prompt。
@@ -50,13 +53,22 @@ impl SegGpt {
         mode: Mode,
         class_id: Option<&[&[i64]]>,
     ) -> Result<Inference> {
-        infer_with(target, refs, masks, mode, class_id, |mode, n, images, masks| {
-            self.forward(mode, n, images, masks)
-        })
+        infer_with(
+            target,
+            refs,
+            masks,
+            mode,
+            class_id,
+            |mode, n, images, masks| self.forward(mode, n, images, masks),
+        )
     }
 
     fn session(&mut self, mode: Mode, n: usize) -> Result<&mut Session> {
-        if !self.session.as_ref().is_some_and(|(kind, count, _)| *kind == mode && *count == n) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|(kind, count, _)| *kind == mode && *count == n)
+        {
             let name = match mode {
                 Mode::Instance => "instance",
                 Mode::Semantic => "semantic",
@@ -87,13 +99,21 @@ impl SegGpt {
         Ok(&mut self.session.as_mut().expect("已載入模型").2)
     }
 
-    fn forward(&mut self, mode: Mode, n: usize, images: &[f32], masks: &[f32]) -> Result<(Vec<f32>, f64)> {
+    fn forward(
+        &mut self,
+        mode: Mode,
+        n: usize,
+        images: &[f32],
+        masks: &[f32],
+    ) -> Result<(Vec<f32>, f64)> {
         let session = self.session(mode, n)?;
         let shape = [n, 3, 2 * SIDE, SIDE];
         let images = TensorRef::from_array_view((shape, images))?;
         let masks = TensorRef::from_array_view((shape, masks))?;
         let outputs = session.run(ort::inputs!["images" => images, "masks" => masks])?;
-        let (shape, prediction) = outputs.get("pred").ok_or("ONNX 缺少 pred 輸出")?
+        let (shape, prediction) = outputs
+            .get("pred")
+            .ok_or("ONNX 缺少 pred 輸出")?
             .try_extract_tensor::<f32>()?;
         if &shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
             return Err(format!("ONNX pred 尺寸異常：{shape:?}").into());
@@ -105,7 +125,12 @@ impl SegGpt {
 }
 
 fn cuda_arena_peak_mb(session: &Session) -> Result<f64> {
-    let memory = MemoryInfo::new(AllocationDevice::CUDA, 0, AllocatorType::Arena, MemoryType::Default)?;
+    let memory = MemoryInfo::new(
+        AllocationDevice::CUDA,
+        0,
+        AllocatorType::Arena,
+        MemoryType::Default,
+    )?;
     let allocator = Allocator::new(session, memory)?;
     let api = ort::api();
     let mut stats = ptr::null_mut();
@@ -119,7 +144,10 @@ fn cuda_arena_peak_mb(session: &Session) -> Result<f64> {
         let bytes = if value.is_null() {
             None
         } else {
-            CStr::from_ptr(value).to_str().ok().and_then(|value| value.parse::<u64>().ok())
+            CStr::from_ptr(value)
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
         };
         (api.ReleaseKeyValuePairs)(stats);
         Ok(bytes.ok_or("ORT CUDA allocator 未回傳 MaxInUse")? as f64 / (1024.0 * 1024.0))
