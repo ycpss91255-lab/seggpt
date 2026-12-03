@@ -65,3 +65,12 @@ rust-memory-prebuild:
 
 rust-memory-image target:
     docker build --target "{{target}}" -t "seggpt-i54-{{target}}:local" tools/rust_memory/docker
+
+rust-memory-deployment *options:
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant python3 tools/rust_memory/deployment.py {{options}}
+
+rust-memory-experiment-summary:
+    workspace=$(bash {{tools}}/workspace.sh);         PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54" --experiments
+
+rust-memory-scan label image:
+    bash tools/rust_memory/scan.sh "{{label}}" "{{image}}"
