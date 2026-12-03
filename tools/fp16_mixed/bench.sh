@@ -24,7 +24,7 @@ case "$config" in
         find "$scratch" -maxdepth 1 -type f \
             \( -name 'seggpt_n[12]_*.engine' -o -name 'seggpt_n[12]_*.profile' \) -delete
         ;;
-    autocast|attention-fp32|decoder-fp32|last4-fp32|early-mlp-fp16)
+    strong-fp32|autocast|attention-fp32|decoder-fp32|last4-fp32|early-mlp-fp16)
         ep=tensorrt-mixed
         model=(--model-dir "$scratch")
         mkdir -p "$scratch" "$out"

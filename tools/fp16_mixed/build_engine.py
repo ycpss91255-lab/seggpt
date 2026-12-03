@@ -7,7 +7,7 @@ from time import perf_counter
 import onnx
 from onnx import TensorProto, helper
 
-from precision import fp16_nodes, parse_policy
+from precision import Policy, fp16_nodes, parse_policy
 
 
 def insert_casts(graph, selected):
@@ -74,7 +74,7 @@ def main():
     typed_path = args.cache / f"{basename}-typed.onnx"
     model = onnx.load(source)
     selected = fp16_nodes(model.graph.node, args.policy)
-    if not selected:
+    if not selected and args.policy != Policy.STRONG_FP32:
         raise ValueError(f"{source} 找不到可切換為 FP16 的算子")
     inputs = list(model.graph.input)
     outputs = list(model.graph.output)

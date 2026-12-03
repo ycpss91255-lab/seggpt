@@ -4,6 +4,7 @@ import re
 
 
 class Policy(Enum):
+    STRONG_FP32 = "strong-fp32"
     AUTOCAST = "autocast"
     ATTENTION_FP32 = "attention-fp32"
     DECODER_FP32 = "decoder-fp32"
@@ -16,6 +17,8 @@ def parse_policy(name):
 
 
 def fp16_nodes(nodes, policy):
+    if policy == Policy.STRONG_FP32:
+        return set()
     selected = set()
     for node in nodes:
         if node.op_type not in {"Conv", "Gemm", "MatMul"}:
