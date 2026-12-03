@@ -48,3 +48,20 @@ pub(crate) fn semantic_colors(masks: &[Vec<u8>], ids: &[i64], colors: &[[u8; 3]]
     }
     output
 }
+
+pub(crate) fn semantic_argmin(
+    prediction: impl IntoIterator<Item = [u8; 3]>,
+    colors: &[[u8; 3]],
+    pixels: usize,
+) -> Vec<bool> {
+    let mut result = vec![false; colors.len() * pixels];
+    for (index, pixel) in prediction.into_iter().enumerate() {
+        let distance = |color: &[u8; 3]| {
+            // NumPy 先以 uint8 相減，其 abs 仍保留溢位後的值。
+            pixel.iter().zip(color).map(|(&a, &b)| u16::from(a.wrapping_sub(b))).sum::<u16>()
+        };
+        let closest = colors.iter().enumerate().min_by_key(|(_, color)| distance(color)).unwrap().0;
+        result[closest * pixels + index] = true;
+    }
+    result
+}
