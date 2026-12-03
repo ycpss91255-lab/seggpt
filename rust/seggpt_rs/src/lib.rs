@@ -170,6 +170,9 @@ mod memory_experiment_tests {
             ("trim", MemoryExperiment::Trim),
             ("no-cpu-arena", MemoryExperiment::NoCpuArena),
             ("no-memory-pattern", MemoryExperiment::NoMemoryPattern),
+            ("device-initializers", MemoryExperiment::DeviceInitializers),
+            ("no-prepacking", MemoryExperiment::NoPrepacking),
+            ("external-direct", MemoryExperiment::ExternalDirect),
         ] {
             assert_eq!(MemoryExperiment::parse(Some(name)).unwrap(), expected);
         }

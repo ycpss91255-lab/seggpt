@@ -7,6 +7,9 @@ pub enum MemoryExperiment {
     Trim,
     NoCpuArena,
     NoMemoryPattern,
+    DeviceInitializers,
+    NoPrepacking,
+    ExternalDirect,
 }
 
 impl MemoryExperiment {
@@ -16,6 +19,9 @@ impl MemoryExperiment {
             Some("trim") => Ok(Self::Trim),
             Some("no-cpu-arena") => Ok(Self::NoCpuArena),
             Some("no-memory-pattern") => Ok(Self::NoMemoryPattern),
+            Some("device-initializers") => Ok(Self::DeviceInitializers),
+            Some("no-prepacking") => Ok(Self::NoPrepacking),
+            Some("external-direct") => Ok(Self::ExternalDirect),
             Some(other) => Err(format!("未知的 SEGGPT_MEMORY_EXPERIMENT：{other}")),
         }
     }
@@ -42,7 +48,10 @@ impl MemoryExperiment {
             Self::NoMemoryPattern => builder
                 .with_memory_pattern(false)
                 .map_err(|error| error.to_string()),
-            _ => Ok(builder),
+            Self::DeviceInitializers => config(builder, "session.use_device_allocator_for_initializers"),
+            Self::NoPrepacking => config(builder, "session.disable_prepacking"),
+            Self::ExternalDirect => config(builder, "session.use_external_initializer_file_buffers_directly"),
+            Self::Baseline | Self::Trim => Ok(builder),
         }
     }
 
@@ -52,6 +61,10 @@ impl MemoryExperiment {
         }
         Ok(())
     }
+}
+
+fn config(builder: SessionBuilder, key: &str) -> Result<SessionBuilder, String> {
+    builder.with_config_entry(key, "1").map_err(|error| error.to_string())
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
