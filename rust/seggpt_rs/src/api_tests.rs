@@ -43,10 +43,16 @@ fn python_semantic_colors_preserve_overlap_order() {
     let actual = semantic_colors(&fixture_masks(&golden), &fixture_ids(&golden), &palette(2));
     let expected: Vec<Vec<[u8; 3]>> = serde_json::from_value(golden["semantic"].clone()).unwrap();
     assert_eq!(actual, expected.concat());
-    assert_eq!(
-        semantic_colors(&[vec![1], vec![1]], &[0, 1], &palette(2)),
-        [palette(2)[1]]
-    );
+}
+
+#[test]
+fn python_semantic_equal_area_overlap_keeps_later_class() {
+    let golden = fixture();
+    let tie = &golden["equal_area_overlap"];
+    assert!(tie.is_object(), "缺少 Python 產生的面積平手 fixture");
+    let actual = semantic_colors(&fixture_masks(tie), &fixture_ids(tie), &palette(2));
+    let expected: Vec<Vec<[u8; 3]>> = serde_json::from_value(tie["semantic"].clone()).unwrap();
+    assert_eq!(actual, expected.concat());
 }
 
 #[test]

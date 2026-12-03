@@ -84,3 +84,18 @@ class GoldenTest(unittest.TestCase):
                 reference()
         finally:
             cudnn.allow_tf32 = original
+
+    def test_equal_area_overlap_uses_later_class_at_shared_pixel(self):
+        import numpy as np
+
+        golden = fixture()
+        tie = golden.get("equal_area_overlap")
+        self.assertIsNotNone(tie)
+        masks = np.asarray(tie["masks"], dtype=bool)
+        self.assertEqual(masks[0].sum(), masks[1].sum())
+        self.assertNotEqual(tie["ids"][0], tie["ids"][1])
+        shared = masks[0] & masks[1]
+        self.assertTrue(shared.any())
+        result = np.asarray(tie["semantic"])
+        for color in result[shared]:
+            np.testing.assert_array_equal(color, golden["palette"][tie["ids"][1]])
