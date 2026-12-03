@@ -42,11 +42,14 @@ def fixture():
 
 def reference():
     backend = torch_model.backend()
-    for case in cases():
+    entries = cases()
+    single = next(case for case in entries if len(case["refs"]) == 1)
+    extra = {**single, "id": "sweep-n3", "refs": single["refs"] * 3}
+    for case in [*entries, extra]:
         target, refs, masks = load(case)
         for mode in ("instance", "semantic"):
             prompts = masks
-            if mode == "semantic":
+            if mode == "semantic" or case["id"] == "sweep-n3":
                 # 明確提供背景類別，使 semantic 比對能辨別前景與背景。
                 prompts = [np.stack((mask > 0, mask == 0)) for mask in masks]
             result = backend.infer(target, refs, prompts, mode=mode)
