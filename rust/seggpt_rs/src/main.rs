@@ -307,7 +307,11 @@ fn main() -> Result<()> {
             provider.as_deref().unwrap_or("preproc")
         ))
     });
-    let data = Path::new("/ws/data/testset");
+    let testset = std::env::var_os("SEGGPT_TESTSET");
+    let data = testset
+        .as_deref()
+        .map(Path::new)
+        .unwrap_or_else(|| Path::new("/ws/data/testset"));
     let mut cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
     if let Some(id) = case_id {
         cases.retain(|case| case["id"] == id);
