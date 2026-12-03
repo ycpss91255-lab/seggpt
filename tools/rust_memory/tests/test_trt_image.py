@@ -27,3 +27,11 @@ class TensorRTImageTest(unittest.TestCase):
                     dest = root / resources
                     subprocess.run(["bash", str(COPY), str(source), str(dest), resources], check=True)
                     self.assertEqual({path.name for path in dest.iterdir()}, expected)
+
+    def test_official_native_stage_selects_trt_resources(self):
+        rust = COPY.parent
+        dockerfile = (rust / "Dockerfile").read_text()
+        native = dockerfile.split(" AS native\n", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("ARG TRT_BUILDER_RESOURCES=linux", native)
+        self.assertIn(' /native/trt "$TRT_BUILDER_RESOURCES"', native)
+        self.assertIn("!copy-trt-runtime.sh", (rust / ".dockerignore").read_text())
