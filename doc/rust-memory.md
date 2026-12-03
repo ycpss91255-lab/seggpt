@@ -2,11 +2,11 @@
 
 ## 量測方法
 
-沿用 #44 的 `bike-packing-n1`、FP32 及 `IDLE → RUN → INFER → DONE → EXIT` 邊界。每組三輪，取中位數。冷啟動從容器內程序啟動到第一次推論完成，扣除閒置取樣的等待時間。閒置與峰值 RSS 沿用 `statm`，峰值取推論期間觀察到的最大值。RSS 拆解在選定樣本讀取 `smaps`，再讀 `smaps_rollup` 交叉檢查。讀取在不同時間點完成，推論進行時可能出現數值差異，讀取本身也可能改變實際取樣頻率。
+沿用 #44 的 `bike-packing-n1`、FP32 及 `IDLE → RUN → INFER → DONE → EXIT` 邊界。每組三輪，取中位數。冷啟動從容器內程序啟動到第一次推論完成，扣除閒置取樣的等待時間。閒置與峰值 RSS 沿用 `statm`，峰值取推論期間觀察到的最大值。RSS 拆解在選定樣本讀取 `smaps`，再讀 `smaps_rollup` 交叉檢查。讀取在不同時間點完成，推論進行時可能出現數值差異，讀取本身也可能改變實際取樣頻率。輪詢以 10 ms 為等待上限，還會受到讀取成本及排程影響。預建 TensorRT 首次推論約 0.24 s，精簡 Python 約 15.7 s；短區間的瞬時尖峰較容易漏採，表中峰值為觀測值。
 
 匿名頁以 `Anonymous` 計數，包含檔案映射的私有寫入頁。函式庫與模型欄計算其餘駐留頁面。三類之外的頁面保留在「其他」，例如主執行檔、設備與非模型檔案映射。匿名頁的來源無法僅憑 smaps 確定。每個共享函式庫與每輪數值保留在 `output/i54/baseline.json`。
 
-五組使用同一台 RTX 5070 Ti 與 #44 的精簡 Python／Rust 映像。Python＋ORT CUDA 使用既有 spike 映像內獨立的 ORT 1.31.1 環境，停用 TF32，使用與 Rust 相同的 ONNX。TensorRT 使用 #44 映像內的 TRT 10，同一輪先由空 cache 建置，再以新程序讀取產出的 engine。
+五組使用同一台 RTX 5070 Ti 與 #44 的精簡 Python／Rust 映像。Python＋ORT CUDA 使用既有 spike 映像內獨立的 ORT 1.31.1 環境，停用 TF32，使用與 Rust 相同的 ONNX。Python＋ORT 的 CUDA／cuDNN 來自 spike 映像的 pip NVIDIA 函式庫，Rust 基線使用 `seggpt-i44-rust:local` 的原生函式庫。TensorRT 使用 #44 映像內的 TRT 10，同一輪先由空 cache 建置，再以新程序讀取產出的 engine。
 
 ## 五組基線
 
@@ -35,7 +35,18 @@
 
 **事實**。Rust CUDA 閒置較精簡 Python 高 856.2 MiB，匿名頁多 929.7 MiB，函式庫映射少 76.1 MiB。Python 換成 ORT CUDA 後，閒置 RSS 比 Rust CUDA 再高 40.8 MiB。兩個 ORT CUDA 路徑的閒置匿名頁差 21.0 MiB，CUDA 函式庫主要為 `libcublasLt.so.13` 與 `libcudnn_graph.so.9`。TensorRT 空 cache 的 `libnvinfer.so.10` 約 272.0 MiB，另有約 75.6 MiB 的 sm120 builder resource 映射。有 cache 時匿名頁仍有 5,176.7 MiB。
 
-**推論**。PyTorch 與 Rust CUDA 的主要差距落在 ORT CUDA 路徑共有的匿名頁。這組資料可以縮小到 runtime 路徑，匿名頁中實際有多少權重、工作緩衝區或 allocator 未歸還頁面，需要逐項實驗判定。
+**推論**。兩個 ORT CUDA 路徑的匿名頁量級相近。相較於 PyTorch，兩者都增加了匿名頁；此組比較同時涉及 runtime、映像與 allocator，無法單獨估計語言的影響。
+
+### Python ORT allocator 配對重測
+
+使用同一個 `seggpt-rust-spike:local` 映像、ONNX、`bike-packing-n1`、FP32 與原取樣邊界。每輪啟動兩個獨立容器，以基準／trim、trim／基準、基準／trim 的順序量三輪。trim 組在 session 載入後、`IDLE` 前以 `ctypes` 呼叫 glibc `malloc_trim(0)`。 [Python ctypes 文件](https://docs.python.org/3/library/ctypes.html) [malloc_trim 手冊](https://www.man7.org/linux/man-pages/man3/malloc_trim.3.html) [glibc malloc 原始碼](https://sourceware.org/git/?p=glibc.git;a=blob;f=malloc/malloc.c;hb=HEAD)
+
+| 模式 | 閒置 RSS MiB | 推論峰值 RSS MiB | 閒置匿名頁 MiB | 冷啟動 s | 首次推論 s |
+|---|---:|---:|---:|---:|---:|
+| Python＋ORT CUDA，原 allocator 行為 | 1663.8 | 1764.3 | 1386.1 | 11.25 | 5.445 |
+| Python＋ORT CUDA，session 後 trim | 552.8 | 1218.3 | 274.8 | 11.53 | 5.703 |
+
+在同一 Python＋ORT 環境，trim 使閒置 RSS 減少 1111.0 MiB，觀測峰值減少 546.0 MiB。Python＋ORT＋trim 與 Rust CUDA＋trim 的剩餘差距包含原生函式庫及映像差異，這組實驗無法將它歸因於語言。原始資料在 `output/i54/python-ort-pair/baseline.json`。
 
 ## 方法查證
 
@@ -75,7 +86,7 @@ jemalloc 對照保留 `libjemalloc.so.2` 的映射，峰值降至 1,094.2 MiB，
 
 ## TensorRT 預建與執行期裁剪
 
-N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，透過 `engines/` 相對路徑載入。第一次嘗試中，Python provider 要求布林值為 `True`，而 ORT 回報外部引擎 cache 需使用相對路徑。已保留兩種錯誤，以及命中 engine cache 時未重產 context 的紀錄。改用新的相對 cache 重新離線建置後得到可重複載入的 context。原始記錄在 `output/i54/epcontext-prebuild*.log`。
+N=1 和 N=2 各離線建置一個 TRT 10.16 engine，兩個 engine 分別為 1,520,164,940 與 1,527,004,764 bytes。從 GPU preflight 檔案寫入至第二個 context 落盤約 120 s，涵蓋容器啟動與兩次離線建置。部署專用映像需由保留 builder 資源的環境先建立 engine，載入端須符合產出的 GPU 架構及 TensorRT 版本。EPContext 各 709 bytes，透過 `engines/` 相對路徑載入。第一次嘗試中，Python provider 要求布林值為 `True`，而 ORT 回報外部引擎 cache 需使用相對路徑。已保留兩種錯誤，以及命中 engine cache 時未重產 context 的紀錄。改用新的相對 cache 重新離線建置後得到可重複載入的 context。原始記錄在 `output/i54/epcontext-prebuild*.log`。
 
 | 設定 | 閒置 MiB | 峰值 MiB | 冷啟動 s | 一致率達標 | 最差一致率 | N=1 純推論／端到端 ms | N=2 純推論／端到端 ms |
 |---|---|---|---|---|---|---|---|
@@ -93,7 +104,7 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 
 **推論**。傳統 cache 命中後的 RSS 大幅高於 context，符合執行期仍處理原始 ONNX 的差異。只註冊 TensorRT 且保留 CUDA EP 檔案能正常推論，顯示 CUDA 共享庫依賴與是否在 session 註冊 CUDA fallback 是兩個獨立條件。
 
-六個 N=2 案例另在同一個無 builder 資源映像，以交替順序比較傳統 cache 和 EPContext。三對端到端中位數為 218.55／235.36、219.19／231.33、221.96／236.99 ms，三對中位數為 219.19／235.36 ms（+16.17 ms）。純推論為 204.51／205.74 ms（+1.23 ms）。按每次推論扣除 `session.run` 再彙整，session 外的中位數為 13.95／27.25 ms。這組預建配置仍有 N=2 端到端延遲取捨，額外時間主要落在準備、資料取出及後處理共用的計時區間。原始資料在 `output/i54/retest-trt-n2/`。 [TensorRT N=2 交替重測腳本](../tools/rust_memory/retest-trt-n2.sh)
+N=1 端到端中位數為 EPContext 108.14 ms、傳統 cache 無 builder 資源 103.12 ms；若兩組皆移除 builder 資源，EPContext 為 108.82 ms。六個 N=2 案例另在同一個無 builder 資源映像，以交替順序比較傳統 cache 和 EPContext。三對端到端中位數為 218.55／235.36、219.19／231.33、221.96／236.99 ms，三對中位數為 219.19／235.36 ms（+16.17 ms）。純推論為 204.51／205.74 ms（+1.23 ms）。按每次推論扣除 `session.run` 再彙整，session 外的中位數為 13.95／27.25 ms。這組預建配置仍有 N=2 端到端延遲取捨，額外時間主要落在準備、資料取出及後處理共用的計時區間。原始資料在 `output/i54/retest-trt-n2/`。 [TensorRT N=2 交替重測腳本](../tools/rust_memory/retest-trt-n2.sh)
 
 ## #53 與 #44 映像差額
 
@@ -123,21 +134,23 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 | `seggpt-i54-pr53-linux:local` | 8.715 | Linux 八個 | 0.938383046 | CUDA 36/36 |
 | `seggpt-i54-pr53-prebuilt:local` | 5.113 | 0 個 | 0.938383046 | CUDA 36/36，TensorRT EPContext 36/36 |
 
-候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。36 案例使用映像的發布 `seggpt_rs` 並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。 [候選映像 Dockerfile](../tools/rust_memory/docker/Pr53.Dockerfile) [映像驗收腳本](../tools/rust_memory/check-pr53-images.sh)
+候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。此表的 36 案例使用 #53 映像內的 `/usr/local/bin/seggpt_rs`，該版本尚未啟用 trim 預設，並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。 [候選映像 Dockerfile](../tools/rust_memory/docker/Pr53.Dockerfile) [映像驗收腳本](../tools/rust_memory/check-pr53-images.sh)
 
 ## 依 #44 口徑重測
 
-2026-12-03 至 04 日（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、Linux amd64 量測。下表保留 #44 的原始 `statm` 取樣與計時邊界，各取三輪中位數。精簡 Python 使用 #44 映像。兩個 Rust 候選使用各自瘦身後的原生函式庫，並以本分支編譯的 Rust worker 驗證 Linux glibc 預設。兩組 Rust CLI 預設各通過 36/36，最差一致率皆為 0.99999756。
+2026-12-03 至 04 日（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、Linux amd64 量測。下表保留 #44 的原始 `statm` 取樣與計時邊界，各取三輪中位數。精簡 Python 使用 #44 映像。兩個 Rust 候選使用各自瘦身後的原生函式庫。映像大小取自候選映像，冷啟動與 RSS 改以本分支的 worker 覆蓋入口量測。另以本分支的 `bin/seggpt_rs` 驗證 trim 預設，CUDA 與 TensorRT 各通過 36/36，最差一致率均為 0.99999756，結果分別在 `output/i54/default-cuda/` 和 `output/i54/default-trt/`。已重跑 `just rust-memory-build`，於容器編譯並在主機產出 `output/i54/bin/rust_memory`、`output/i54/bin/seggpt_rs`。
 
-| 部署配置 | 映像 GB | 冷啟動 s | 閒置 RSS MiB | 推論峰值 RSS MiB | Trivy 唯一 CVE |
-|---|---:|---:|---:|---:|---:|
-| 精簡 Python | 10.579 | 26.46 | 767.9 | 1,463.5 | 246 |
-| Rust CUDA，Linux builder 映像 | 8.715 | 10.95 | 508.5 | 1,212.8 | 24 |
-| Rust TensorRT，預建引擎專用映像 | 5.113 | 3.98 | 728.3 | 744.8 | 24 |
+| 部署配置 | 計時與 RSS 的執行檔 | 映像 GB | 冷啟動 s | 閒置 RSS MiB | 觀測峰值 RSS MiB | Trivy 可辨識套件的唯一 CVE |
+|---|---|---:|---:|---:|---:|---:|
+| 精簡 Python | 映像原入口 | 10.579 | 26.46 | 767.9 | 1,463.5 | 246 |
+| Rust CUDA，Linux builder 映像 | 主機掛載的 `bin/rust_memory` | 8.715 | 10.95 | 508.5 | 1,212.8 | 24 |
+| Rust TensorRT，預建引擎專用映像 | 主機掛載的 `bin/rust_memory` | 5.113 | 3.98 | 728.3 | 744.8 | 24 |
 
-Trivy 使用 #44 同一個 2026-12-02 19:16:36 UTC 快照，沿用 #44 的唯一公告統計。精簡 Python 共有 264 筆公告，涵蓋 OS 與語言套件。兩個 Rust 候選和 #53 原始映像各 24 筆，medium 21 筆、low 3 筆，來源為 OS 套件。手動複製的 GPU 函式庫在掃描中的辨識範圍有限。本分支 lockfile 另外以相同的 RustSec 快照 `95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b` 重掃，結果為 0 筆漏洞及一筆 `pin-project-lite 0.2.18` yanked 警告。原始資料在 `output/i54/deployment/` 與 `output/i54/cargo-audit.json`。
+Trivy 使用 #44 同一個 2026-12-02 19:16:36 UTC 快照，沿用 #44 的唯一公告統計。精簡 Python 共有 264 筆公告，涵蓋 OS 與語言套件。兩個 Rust 候選和 #53 原始映像各 24 筆，medium 21 筆、low 3 筆，來源為 OS 套件。Rust 映像手動複製的 CUDA、cuDNN、TensorRT 與 ORT 二進位缺少套件中繼資料，Trivy 無法將它們納入此套件統計。兩組計數的可辨識範圍不同，數字不代表整個映像的漏洞總數。本分支 lockfile 另外以相同的 RustSec 快照 `95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b` 重掃，結果為 0 筆漏洞及一筆 `pin-project-lite 0.2.18` yanked 警告。原始資料在 `output/i54/deployment/` 與 `output/i54/cargo-audit.json`。
 
-**結論**。實測的兩組 Rust 部署在映像大小、冷啟動、閒置與峰值 RSS、可辨識套件的 CVE 都低於精簡 Python。TensorRT 的結果取自離線預建 EPContext；傳統 cache 加 trim 的閒置 RSS 仍為 2,433.7 MiB，空 cache 基線冷啟動仍為 67.34 s。EPContext 的 N=2 端到端延遲在交替重測高出 16.17 ms，純推論高出 1.23 ms，這部分仍有取捨。Jetson Orin 的共享記憶體壓力、冷啟動和本機引擎結果留待實機量測。 [#41 實機項目](https://github.com/ycpss91255-lab/seggpt/issues/41#issuecomment-7382933801)
+**結論**。候選 Rust 映像較小，各自候選映像搭配掛載的 Rust worker 時，冷啟動、閒置與觀測峰值 RSS 均低於精簡 Python。CVE 計數限於可辨識套件。TensorRT 的結果取自離線預建 EPContext；傳統 cache 加 trim 的閒置 RSS 仍為 2,433.7 MiB，空 cache 基線冷啟動仍為 67.34 s。EPContext 的 N=2 端到端延遲在交替重測高出 16.17 ms，純推論高出 1.23 ms，這部分仍有取捨。Jetson Orin 的共享記憶體壓力、冷啟動和本機引擎結果留待實機量測。 [#41 實機項目](https://github.com/ycpss91255-lab/seggpt/issues/41#issuecomment-7382933801)
+
+#39 的 API GPU 驗證以 `bash tools/rust_memory/api-gpu-check.sh` 使用未覆寫的 glibc 預設重跑，`api_golden_gpu` 通過。Instance 和 semantic 共 78 列案例，最低像素一致率 0.999975605，hmbb instance mIoU 為 0.938383046。指令實際在容器執行 `cargo test --manifest-path rust/seggpt_rs/Cargo.toml --locked --offline --release --test api_gpu -- --ignored --nocapture`。原始紀錄在 `output/i54/review-api.C5Szfuqc/api-gpu.log`，保留了 #39 原輸入與原報告。 [API GPU 驗證腳本](../tools/rust_memory/api-gpu-check.sh)
 
 正式映像整合取決於 #53 進入 main。2026-12-04 00:20（臺北時間）時，#53 的 CI 已通過，PR 仍開啟。已在其 Dockerfile 副本驗證 `output/i54/pr53-dockerfile.patch` 可套用；補丁將容器原生檔案的選擇交給本分支的 `rust/copy-trt-runtime.sh`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
 
@@ -148,6 +161,7 @@ Trivy 使用 #44 同一個 2026-12-02 19:16:36 UTC 快照，沿用 #44 的唯一
 ```sh
 just rust-memory-baseline
 just rust-memory-summary
+just rust-memory-python-ort-pair
 just rust-memory-build
 just rust-memory-prebuild
 bash tools/rust_memory/check-pr53-images.sh
