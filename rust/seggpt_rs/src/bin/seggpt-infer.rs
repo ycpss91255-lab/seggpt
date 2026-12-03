@@ -71,7 +71,7 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if args.len() < 5 || args.len() % 2 == 0 {
+    if args.len() < 5 || args.len().is_multiple_of(2) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     }
