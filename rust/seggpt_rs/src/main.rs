@@ -116,9 +116,16 @@ enum Provider {
     Cuda,
     CudaTf32,
     TensorRt,
+    TensorRtOnly,
     TensorRtFp16,
     TensorRtLayerNorm,
     TensorRtMixed,
+}
+
+impl Provider {
+    fn uses_cuda_fallback(self) -> bool {
+        self != Self::TensorRtOnly
+    }
 }
 
 fn parse_ep(name: &str) -> Result<Provider> {
@@ -126,6 +133,7 @@ fn parse_ep(name: &str) -> Result<Provider> {
         "cuda" => Ok(Provider::Cuda),
         "cuda-tf32" => Ok(Provider::CudaTf32),
         "tensorrt" => Ok(Provider::TensorRt),
+        "tensorrt-only" => Ok(Provider::TensorRtOnly),
         "tensorrt-fp16" => Ok(Provider::TensorRtFp16),
         "tensorrt-fp16-layernorm" => Ok(Provider::TensorRtLayerNorm),
         "tensorrt-mixed" => Ok(Provider::TensorRtMixed),
@@ -179,13 +187,11 @@ fn create_session(
         let cache = engine_cache.unwrap_or_else(|| Path::new(cache));
         fs::create_dir_all(cache)?;
         let options = options.with_engine_cache_path(cache.to_string_lossy());
-        vec![
-            options.build().error_on_failure(),
-            ep::CUDA::default()
-                .with_tf32(false)
-                .build()
-                .error_on_failure(),
-        ]
+        let mut providers = vec![options.build().error_on_failure()];
+        if kind.uses_cuda_fallback() {
+            providers.push(ep::CUDA::default().with_tf32(false).build().error_on_failure());
+        }
+        providers
     } else {
         vec![cuda_provider(provider == "cuda-tf32", n)
             .build()
@@ -425,6 +431,14 @@ mod precision_tests {
         );
         assert_eq!(parse_ep("tensorrt-mixed").unwrap(), Provider::TensorRtMixed);
         assert!(parse_ep("tensorrt-unknown").is_err());
+    }
+
+    #[test]
+    fn tensorrt_only_disables_cuda_fallback() {
+        let kind = parse_ep("tensorrt-only").unwrap();
+        assert_eq!(kind, Provider::TensorRtOnly);
+        assert!(!kind.uses_cuda_fallback());
+        assert!(Provider::TensorRt.uses_cuda_fallback());
     }
 
     #[test]
