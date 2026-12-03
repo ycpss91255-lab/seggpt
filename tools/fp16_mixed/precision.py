@@ -5,6 +5,7 @@ import re
 
 class Policy(Enum):
     AUTOCAST = "autocast"
+    ATTENTION_FP32 = "attention-fp32"
     DECODER_FP32 = "decoder-fp32"
     LAST4_FP32 = "last4-fp32"
 
@@ -18,12 +19,13 @@ def fp16_nodes(nodes, policy):
     for node in nodes:
         if node.op_type not in {"Conv", "Gemm", "MatMul"}:
             continue
-        # QK 與 AV 使用 FP32。線性投影 qkv/proj 仍可使用 FP16。
-        if re.search(r"/attn/MatMul(?:_\d+)?$", node.name):
+        path = node.name.removeprefix("/model")
+        # 擴大 FP32 到 QK 與 AV，保留 qkv/proj 線性投影。
+        if policy != Policy.AUTOCAST and re.search(r"/attn/MatMul(?:_\d+)?$", path):
             continue
-        if policy != Policy.AUTOCAST and node.name.startswith("/decoder"):
+        if policy in {Policy.DECODER_FP32, Policy.LAST4_FP32} and path.startswith("/decoder"):
             continue
-        if policy == Policy.LAST4_FP32 and re.match(r"/blocks\.2[0-3]/", node.name):
+        if policy == Policy.LAST4_FP32 and re.match(r"/blocks\.2[0-3]/", path):
             continue
         selected.add(node.name)
     return selected
