@@ -36,3 +36,12 @@ fn python_semantic_colors_preserve_overlap_order() {
     assert_eq!(actual, expected.concat());
     assert_eq!(semantic_colors(&[vec![1], vec![1]], &[0, 1], &palette(2)), [palette(2)[1]]);
 }
+
+#[test]
+fn python_semantic_argmin_uses_uint8_subtraction_and_first_tie() {
+    let golden = fixture();
+    let prediction: Vec<[u8; 3]> = serde_json::from_value(golden["prediction"].clone()).unwrap();
+    let actual = semantic_argmin(prediction, &palette(2)[..2], 4);
+    assert_eq!(json!(actual.chunks_exact(4).collect::<Vec<_>>()), golden["argmin"]);
+    assert_eq!(semantic_argmin([[10; 3]], &[[0; 3], [0; 3]], 1), [true, false]);
+}
