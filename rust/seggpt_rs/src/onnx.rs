@@ -1,6 +1,7 @@
 use crate::{api::infer_with, Inference, Input, Mode};
 use ort::{
     ep,
+    environment::Environment,
     memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType},
     session::Session,
     value::TensorRef,
@@ -11,10 +12,22 @@ use std::{
     ffi::CStr,
     path::{Path, PathBuf},
     ptr,
+    sync::Mutex,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 const SIDE: usize = 448;
+static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+
+fn environment() -> Result<Environment> {
+    let mut shared = ENVIRONMENT.lock().map_err(|_| "無法取得 ORT environment")?;
+    if let Some(environment) = shared.as_ref() {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init().build()?;
+    *shared = Some(environment.clone());
+    Ok(environment)
+}
 
 /// 使用固定 prompt 數的 ONNX 與 CUDA FP32。只快取目前的模型 session。
 pub struct SegGpt {
@@ -54,7 +67,7 @@ impl SegGpt {
             }
             // 先釋放上一個 session 的 GPU arena，避免切換模型時同時載入兩份權重。
             self.session = None;
-            let environment = ort::init().build()?;
+            let environment = environment()?;
             let mut cuda = ep::CUDA::default().with_tf32(false);
             if n >= 4 {
                 cuda = cuda
