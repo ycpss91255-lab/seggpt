@@ -152,3 +152,6 @@ pub fn postprocess(
 mod api_tests;
 
 mod api;
+mod onnx;
+pub use api::{Inference, Input, Mode, Pixels};
+pub use onnx::SegGpt;
