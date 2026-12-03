@@ -27,3 +27,12 @@ fn python_instance_masks_merge_duplicates_and_ignore_negative_ids() {
     let expected: Vec<Vec<Vec<u8>>> = serde_json::from_value(golden["instance"].clone()).unwrap();
     assert_eq!(actual, expected.into_iter().map(|mask| mask.concat()).collect::<Vec<_>>());
 }
+
+#[test]
+fn python_semantic_colors_preserve_overlap_order() {
+    let golden = fixture();
+    let actual = semantic_colors(&fixture_masks(&golden), &fixture_ids(&golden), &palette(2));
+    let expected: Vec<Vec<[u8; 3]>> = serde_json::from_value(golden["semantic"].clone()).unwrap();
+    assert_eq!(actual, expected.concat());
+    assert_eq!(semantic_colors(&[vec![1], vec![1]], &[0, 1], &palette(2)), [palette(2)[1]]);
+}
