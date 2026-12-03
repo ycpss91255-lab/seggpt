@@ -34,3 +34,17 @@ pub(crate) fn instance_masks(masks: &[Vec<u8>], ids: &[i64], classes: usize) -> 
     }
     output
 }
+
+pub(crate) fn semantic_colors(masks: &[Vec<u8>], ids: &[i64], colors: &[[u8; 3]]) -> Vec<[u8; 3]> {
+    let mut output = vec![[0; 3]; masks[0].len()];
+    for index in by_area(masks) {
+        if let Ok(id) = usize::try_from(ids[index]) {
+            for (pixel, &value) in output.iter_mut().zip(&masks[index]) {
+                if value > 0 {
+                    *pixel = colors[id];
+                }
+            }
+        }
+    }
+    output
+}
