@@ -13,5 +13,5 @@ class PrebuildTest(unittest.TestCase):
         self.assertEqual(trt[1]["trt_dump_ep_context_model"], "True")
         self.assertEqual(trt[1]["trt_ep_context_embed_mode"], "0")
         self.assertEqual(trt[1]["trt_ep_context_file_path"], str(context / "seggpt_n2.onnx"))
-        self.assertEqual(trt[1]["trt_engine_cache_path"], str(context / "engines"))
+        self.assertEqual(trt[1]["trt_engine_cache_path"], "engines")
         self.assertEqual(cuda, ("CUDAExecutionProvider", {"use_tf32": "0"}))
