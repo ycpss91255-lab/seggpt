@@ -19,7 +19,7 @@ out := "/ws/output/fp16-mixed"
 container := 'docker run --rm -v "' + workspace + ':/ws" -w "' + checkout + '" -e SEGGPT_WORKSPACE=/ws -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=src:tools/onnx_export -e PIP_NO_CACHE_DIR=1'
 gpu := "--device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro -e LD_LIBRARY_PATH=/usr/lib/wsl/lib"
 trt := "-e SEGGPT_TRT10_LIB_DIR=" + env_var_or_default("SEGGPT_TRT10_LIB_DIR", "/ws/.cache/trt10/tensorrt_libs")
-cargo := "-e CARGO_HOME=/ws/.cache/issue36-cargo -e CARGO_TARGET_DIR=" + cache + "/target -e RUSTUP_HOME=/ws/.cache/rustup"
+cargo := '-w "' + checkout + '/rust/seggpt_rs" ' + "-e CARGO_HOME=/ws/.cache/issue36-cargo -e CARGO_TARGET_DIR=" + cache + "/target -e RUSTUP_HOME=/ws/.cache/rustup"
 tools := "tools/fp16_mixed"
 
 [private]
@@ -28,13 +28,13 @@ _cache:
 
 test: _cache
     {{container}} {{image}} python -m unittest discover -s {{tools}}
-    {{container}} {{cargo}} {{image}} cargo test --locked --manifest-path rust/seggpt_rs/Cargo.toml
+    {{container}} {{cargo}} {{image}} cargo test --locked
 
 bindings: _cache
     {{container}} {{image}} /opt/ort/bin/python -m pip install --no-deps --target {{cache}}/python tensorrt-cu13-bindings==10.16.1.11
 
 build: _cache
-    {{container}} {{cargo}} {{image}} cargo build --locked --release --manifest-path rust/seggpt_rs/Cargo.toml
+    {{container}} {{cargo}} {{image}} cargo build --locked --release
 
 torch *args: _cache
     nvidia-smi
