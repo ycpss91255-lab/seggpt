@@ -6,6 +6,7 @@ import numpy as np
 
 import torch_model  # 先初始化 spike 容器的模型相依項目
 from common import CHECKOUT, OUTPUT, cases, load, write_json, write_png
+from export_onnx import Inference, SIDE, export_graph
 from seggpt.runtime.services.seggpt_service import (
     _check_class_id,
     _convert_mask_by_class,
@@ -54,14 +55,41 @@ def reference():
                 write_png(output / f"{cid}.png", mask.astype(np.uint8) * 255)
 
 
+def model_fixture(model, n, mode):
+    graph = Inference(model, n).eval()
+    if mode == "semantic":
+        graph.seg_type.zero_()
+    return graph
+
+
+def export_fixture(n, mode):
+    torch = torch_model.torch
+    torch.set_num_threads(4)
+    graph = model_fixture(torch_model.backend().service._predictor.model.cpu(), n, mode)
+    shape = (n, 3, 2 * SIDE, SIDE)
+    directory = OUTPUT / "i39" / "models"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{mode}_n{n}.onnx"
+    temporary = path.with_suffix(".partial.onnx")
+    export_graph(graph, (torch.zeros(shape), torch.zeros(shape)), temporary)
+    temporary.replace(path)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--reference", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--reference", action="store_true")
+    action.add_argument("--model", choices=("instance", "semantic"))
+    parser.add_argument("--n", type=int)
     parser.add_argument("--fixture", type=Path,
                         default=CHECKOUT / "rust/seggpt_rs/tests/fixtures/api.json")
     args = parser.parse_args()
     if args.reference:
         reference()
+    elif args.model:
+        if args.n is None or args.n < 1:
+            parser.error("--model 需要正整數 --n")
+        export_fixture(args.n, args.model)
     else:
         write_json(args.fixture, fixture())
 
