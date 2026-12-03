@@ -10,6 +10,7 @@ from smaps import read_snapshot
 
 
 CHECKOUT = Path(__file__).resolve().parents[2]
+DEFAULT_CASE = "bike-packing-n1"
 
 
 def check_gpu():
@@ -26,7 +27,7 @@ def check_gpu():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=3)
-    parser.add_argument("--case", default="bike-packing-n1")
+    parser.add_argument("--case", default=DEFAULT_CASE)
     parser.add_argument("--resume", action="store_true", help="保留已完成的輪次")
     args = parser.parse_args()
     if args.samples < 1:
@@ -35,6 +36,11 @@ def main():
     workspace = Path(output(["bash", str(CHECKOUT / "tools/deploy_quant/workspace.sh")]))
     out = workspace / "output/i54"
     out.mkdir(parents=True, exist_ok=True)
+    result_path = out / "baseline.json"
+    results = json.loads(result_path.read_text()) if args.resume and result_path.is_file() else []
+    # 第一批量測由預設案例產生，早期產物尚未保存案例欄位。
+    if any(entry.get("case", DEFAULT_CASE) != args.case for entry in results):
+        raise SystemExit("案例與既有量測不同")
     (out / "gpu-preflight.txt").write_text(check_gpu() + "\n")
     checkout = f"/ws/{CHECKOUT.relative_to(workspace)}"
     # 每個樣本從獨立的空 cache 開始，保留 engine 以便重測。
@@ -43,8 +49,6 @@ def main():
 
     cache_run = Path(mkdtemp(prefix="baseline-", dir=cache_root))
     (out / "engine-cache.txt").write_text(str(cache_run) + "\n")
-    result_path = out / "baseline.json"
-    results = json.loads(result_path.read_text()) if args.resume else []
     completed = {
         sample for sample in range(args.samples)
         if sum(entry["sample"] == sample and "error" not in entry for entry in results) == 5
@@ -77,7 +81,7 @@ def main():
                 result = {"error": "空 cache 執行未產生 .engine"}
             else:
                 result = run(out, workspace, mode, sample, command, snapshot_rss=read_snapshot)
-            results.append({"mode": mode, "sample": sample, **result})
+            results.append({"mode": mode, "sample": sample, "case": args.case, **result})
             result_path.write_text(json.dumps(results, indent=2) + "\n")
     if any("error" in result for result in results):
         raise SystemExit("部分基線量測失敗，請讀 baseline.json 與各模式日誌")

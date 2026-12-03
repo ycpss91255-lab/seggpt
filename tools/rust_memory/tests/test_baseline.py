@@ -34,5 +34,24 @@ class BaselineTest(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(run.call_args.args[2:4], ("python", 1))
             self.assertEqual(json.loads(result.read_text()), complete + [
-                {"mode": "python", "sample": 1, "idle_rss_bytes": 43},
+                {"mode": "python", "sample": 1, "case": "bike-packing-n1", "idle_rss_bytes": 43},
             ])
+
+    def test_resume_rejects_a_different_case(self):
+        with TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            artifacts = workspace / "output/i54"
+            artifacts.mkdir(parents=True)
+            result = artifacts / "baseline.json"
+            original = [{"mode": "python", "sample": 0, "case": "bike-packing-n1"}]
+            result.write_text(json.dumps(original))
+            with (
+                patch.object(sys, "argv", ["baseline", "--resume", "--case", "other-case"]),
+                patch.object(baseline, "CHECKOUT", workspace / "checkout"),
+                patch.object(baseline, "output", return_value=folder),
+                patch.object(baseline, "check_gpu", side_effect=SystemExit("不應開始量測")) as check,
+            ):
+                with self.assertRaisesRegex(SystemExit, "案例與既有量測不同"):
+                    baseline.main()
+            check.assert_not_called()
+            self.assertEqual(json.loads(result.read_text()), original)
