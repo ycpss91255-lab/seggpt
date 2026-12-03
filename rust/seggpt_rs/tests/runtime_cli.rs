@@ -18,3 +18,16 @@ fn runtime_cli_help_and_invalid_arguments() {
         .unwrap()
         .contains("REF MASK"));
 }
+
+#[test]
+fn runtime_cli_advertises_prebuilt_context() {
+    let help = Command::new(env!("CARGO_BIN_EXE_seggpt-infer"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let usage = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        usage.contains("--tensorrt-context"),
+        "正式入口應說明預建 TensorRT 選項：{usage}"
+    );
+}

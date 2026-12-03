@@ -45,9 +45,10 @@ pub fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
     cuda
 }
 
-/// 使用固定 prompt 數的 ONNX 與 CUDA FP32。只快取目前的模型 session。
+/// 使用固定 prompt 數的模型，只快取目前的模型 session。
 pub struct SegGpt {
     directory: PathBuf,
+    tensorrt_context: bool,
     session: Option<(Mode, usize, Session)>,
 }
 
@@ -56,7 +57,17 @@ impl SegGpt {
     pub fn new(directory: impl AsRef<Path>) -> Self {
         Self {
             directory: directory.as_ref().to_owned(),
+            tensorrt_context: false,
             session: None,
+        }
+    }
+
+    /// 載入離線產出的 `instance_n{N}_ctx.onnx` 或 `semantic_n{N}_ctx.onnx`。
+    /// 保留 EPContext 與其相對 engine 路徑。
+    pub fn with_tensorrt_context(directory: impl AsRef<Path>) -> Self {
+        Self {
+            tensorrt_context: true,
+            ..Self::new(directory)
         }
     }
 
@@ -89,19 +100,26 @@ impl SegGpt {
                 Mode::Instance => "instance",
                 Mode::Semantic => "semantic",
             };
-            let path = self.directory.join(format!("{name}_n{n}.onnx"));
+            let suffix = if self.tensorrt_context { "_ctx" } else { "" };
+            let path = self.directory.join(format!("{name}_n{n}{suffix}.onnx"));
             if !path.is_file() {
                 return Err(format!("找不到 ONNX 模型：{}", path.display()).into());
             }
             // 先釋放上一個 session 的 GPU arena，避免切換模型時同時載入兩份權重。
             self.session = None;
             let environment = environment()?;
-            let cuda = cuda_provider(false, n);
+            let cuda = cuda_provider(false, n).build().error_on_failure();
+            let providers = if self.tensorrt_context {
+                vec![ep::TensorRT::default().build().error_on_failure(), cuda]
+            } else {
+                vec![cuda]
+            };
             let memory = MemoryExperiment::from_env()?;
-            let session = memory.configure(Session::builder(&environment)?)?
+            let session = memory
+                .configure(Session::builder(&environment)?)?
                 .with_config_entry("session.disable_cpu_ep_fallback", "1")
                 .map_err(|error| error.to_string())?
-                .with_execution_providers([cuda.build().error_on_failure()])
+                .with_execution_providers(providers)
                 .map_err(|error| error.to_string())?
                 .commit_from_file(&path)
                 .map_err(|error| format!("{}：{error}", path.display()))?;
@@ -118,6 +136,7 @@ impl SegGpt {
         images: &[f32],
         masks: &[f32],
     ) -> Result<(Vec<f32>, f64)> {
+        let tensorrt_context = self.tensorrt_context;
         let session = self.session(mode, n)?;
         let shape = [n, 3, 2 * SIDE, SIDE];
         let images = TensorRef::from_array_view((shape, images))?;
@@ -132,7 +151,12 @@ impl SegGpt {
         }
         let prediction = prediction.to_vec();
         drop(outputs);
-        Ok((prediction, cuda_arena_peak_mb(session)?))
+        let cuda_arena_mib = if tensorrt_context {
+            0.0
+        } else {
+            cuda_arena_peak_mb(session)?
+        };
+        Ok((prediction, cuda_arena_mib))
     }
 }
 
