@@ -24,3 +24,39 @@ class GoldenTest(unittest.TestCase):
         graph = model_fixture(torch.nn.Identity(), 1, "instance")
         self.assertEqual(graph.merge, -1)
         self.assertEqual(graph.seg_type.tolist(), [[1]])
+
+    def test_reference_generates_three_prompts_and_two_classes_in_both_modes(self):
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from golden import reference
+
+        mask = np.array([[255, 0]], dtype=np.uint8)
+        case = {"id": "one", "refs": ["prompt"]}
+
+        def load_case(entry):
+            return None, entry["refs"], [mask] * len(entry["refs"])
+
+        with (
+            patch("golden.cases", return_value=[case]),
+            patch("golden.load", side_effect=load_case),
+            patch("golden.torch_model.backend") as create_backend,
+            patch("golden.write_png") as write_png,
+        ):
+            backend = create_backend.return_value
+            backend.infer.side_effect = lambda _, refs, masks, **kw: {
+                "class_id": range(len(masks[0])) if masks[0].ndim == 3 else [0],
+                "mask": masks[0] if masks[0].ndim == 3 else [masks[0] > 0],
+            }
+            reference()
+            sweep = [call for call in backend.infer.call_args_list if len(call.args[1]) == 3]
+            self.assertEqual([call.kwargs["mode"] for call in sweep], ["instance", "semantic"])
+            for call in sweep:
+                self.assertEqual(len(call.args[2]), 3)
+                for prompt in call.args[2]:
+                    np.testing.assert_array_equal(prompt, [[[True, False]], [[False, True]]])
+            paths = [str(call.args[0]) for call in write_png.call_args_list]
+            for mode in ("instance", "semantic"):
+                for cid in (0, 1):
+                    self.assertTrue(any(p.endswith(f"{mode}/sweep-n3/{cid}.png") for p in paths))
