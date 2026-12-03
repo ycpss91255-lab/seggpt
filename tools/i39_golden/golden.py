@@ -26,6 +26,8 @@ def fixture():
     ids = np.array([0, 1, -7, 1])
     classes, _ = _check_class_id([masks], [ids])
     palette = _define_colors_per_location_mean_sep(classes)
+    tie_masks = np.array([[[1, 1, 0]], [[0, 1, 1]]], dtype=np.uint8)
+    tie_ids = np.array([0, 1])
     prediction = np.array([[255, 255, 127], [0, 0, 0],
                            [255, 255, 255], [255, 255, 128]], dtype=np.uint8)
     nearest = np.abs(prediction[:, None, :] - palette[None, :classes, :]).sum(-1).argmin(-1)
@@ -35,6 +37,11 @@ def fixture():
         "palette": palette.tolist(),
         "instance": _convert_mask_by_class(masks, ids, classes).tolist(),
         "semantic": _convert_mask_to_color_by_class(masks, palette, ids).tolist(),
+        "equal_area_overlap": {
+            "masks": tie_masks.tolist(),
+            "ids": tie_ids.tolist(),
+            "semantic": _convert_mask_to_color_by_class(tie_masks, palette, tie_ids).tolist(),
+        },
         "prediction": prediction.tolist(),
         "argmin": [(nearest == i).tolist() for i in range(classes)],
         "class_ids": list(range(classes)),
