@@ -29,6 +29,17 @@ fn environment() -> Result<Environment> {
     Ok(environment)
 }
 
+fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
+    let mut cuda = ep::CUDA::default().with_tf32(tf32);
+    if n >= 4 {
+        cuda = cuda
+            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
+            .with_conv_max_workspace(false);
+    }
+    cuda
+}
+
 /// 使用固定 prompt 數的 ONNX 與 CUDA FP32。只快取目前的模型 session。
 pub struct SegGpt {
     directory: PathBuf,
@@ -80,13 +91,7 @@ impl SegGpt {
             // 先釋放上一個 session 的 GPU arena，避免切換模型時同時載入兩份權重。
             self.session = None;
             let environment = environment()?;
-            let mut cuda = ep::CUDA::default().with_tf32(false);
-            if n >= 4 {
-                cuda = cuda
-                    .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
-                    .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
-                    .with_conv_max_workspace(false);
-            }
+            let cuda = cuda_provider(false, n);
             let session = Session::builder(&environment)?
                 .with_config_entry("session.disable_cpu_ep_fallback", "1")
                 .map_err(|error| error.to_string())?
@@ -151,5 +156,39 @@ fn cuda_arena_peak_mb(session: &Session) -> Result<f64> {
         };
         (api.ReleaseKeyValuePairs)(stats);
         Ok(bytes.ok_or("ORT CUDA allocator 未回傳 MaxInUse")? as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cuda_provider;
+
+    #[test]
+    fn api_cuda_provider_matches_spike_thresholds() {
+        let small = format!("{:?}", cuda_provider(false, 3));
+        assert!(small.contains("\"use_tf32\": \"false\""), "{small}");
+        assert!(!small.contains("arena_extend_strategy"), "{small}");
+        for n in [4, 8, 9] {
+            let options = format!("{:?}", cuda_provider(false, n));
+            assert!(options.contains("kSameAsRequested"), "N={n}: {options}");
+            assert!(options.contains("HEURISTIC"), "N={n}: {options}");
+            assert_eq!(
+                options.contains("cudnn_conv_use_max_workspace"),
+                n == 8,
+                "N={n}: {options}"
+            );
+            assert_eq!(
+                options.contains("gpu_mem_limit"),
+                n == 8,
+                "N={n}: {options}"
+            );
+            if n == 8 {
+                assert!(
+                    options.contains("\"cudnn_conv_use_max_workspace\": \"false\""),
+                    "{options}"
+                );
+                assert!(options.contains("16106127360"), "{options}");
+            }
+        }
     }
 }
