@@ -136,7 +136,23 @@ N=1 端到端中位數為 EPContext 108.14 ms、傳統 cache 無 builder 資源 
 
 候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。此表的 36 案例使用 #53 映像內的 `/usr/local/bin/seggpt_rs`，該版本尚未啟用 trim 預設，並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。 [候選映像 Dockerfile](../tools/rust_memory/docker/Pr53.Dockerfile) [映像驗收腳本](../tools/rust_memory/check-pr53-images.sh)
 
-## 依 #44 口徑重測
+## 正式 runtime 的 #44 口徑重測
+
+正式 CUDA 與 TensorRT 都直接執行 #40 映像內的 `/usr/local/bin/seggpt-infer`，使用 #39 的 API instance 模型及 Linux glibc 的 trim 預設。TensorRT 使用 `--tensorrt-context`、由相同 Dockerfile 以 `TRT_BUILDER_RESOURCES=prebuilt` 建置。模型與 engine 掛載自工作區。
+
+以 `bike-packing-n1` 交替量測三輪並取中位數，沿用 #44 `/proc/<pid>/statm` 的閒置與首次推論觀測峰值邊界。冷啟動從程序啟動計至首次推論完成，扣除量測握手暫停。原始資料、映像 ID 與 bytes 分別在 `output/i54/official-runtime/runtime.json`、`images.json`，中位數在 `medians.json`。
+
+| 部署配置 | 映像 GB | 冷啟動 s | 閒置 RSS MiB | 觀測峰值 RSS MiB | 首次推論 s |
+|---|---:|---:|---:|---:|---:|
+| 精簡 Python | 10.579 | 25.90 | 766.2 | 1,476.0 | 15.538 |
+| 正式 Rust CUDA | 8.715 | 10.69 | 513.4 | 1,243.6 | 5.516 |
+| 正式 Rust TensorRT 預建 EPContext | 5.112 | 3.91 | 758.5 | 772.8 | 0.276 |
+
+正式 N1、N2 的 context 各 715 bytes，外置 engine 分別為 1,520,097,484 與 1,527,058,580 bytes。從 GPU preflight 至第二個 context 落盤約 131 秒。引擎大小依 #44 掛載模型口徑未計入映像。紀錄在 `output/i54/official-epcontext-prebuild.log`。
+
+此工作負載下兩種 Rust 部署的映像、冷啟動與觀測 RSS 均低於同輪精簡 Python。預建 TensorRT 的閒置 RSS 高於 CUDA，首次推論與觀測峰值較低。配置同時變更了執行階段、函式庫與 allocator，表內差距無法單獨歸因於語言。
+
+## #53 瘦身候選的 #44 口徑重測
 
 2026-12-03 至 04 日（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、Linux amd64 量測。下表保留 #44 的原始 `statm` 取樣與計時邊界，各取三輪中位數。精簡 Python 使用 #44 映像。兩個 Rust 候選使用各自瘦身後的原生函式庫。映像大小取自候選映像，冷啟動與 RSS 改以本分支的 worker 覆蓋入口量測。另以本分支的 `bin/seggpt_rs` 驗證 trim 預設，CUDA 與 TensorRT 各通過 36/36，最差一致率均為 0.99999756，結果分別在 `output/i54/default-cuda/` 和 `output/i54/default-trt/`。已重跑 `just rust-memory-build`，於容器編譯並在主機產出 `output/i54/bin/rust_memory`、`output/i54/bin/seggpt_rs`。
 
@@ -152,7 +168,6 @@ Trivy 使用 #44 同一個 2026-12-02 19:16:36 UTC 快照，沿用 #44 的唯一
 
 #39 的 API GPU 驗證以 `bash tools/rust_memory/api-gpu-check.sh` 使用未覆寫的 glibc 預設重跑，`api_golden_gpu` 通過。Instance 和 semantic 共 78 列案例，最低像素一致率 0.999975605，hmbb instance mIoU 為 0.938383046。指令實際在容器執行 `cargo test --manifest-path rust/seggpt_rs/Cargo.toml --locked --offline --release --test api_gpu -- --ignored --nocapture`。原始紀錄在 `output/i54/review-api.C5Szfuqc/api-gpu.log`，保留了 #39 原輸入與原報告。 [API GPU 驗證腳本](../tools/rust_memory/api-gpu-check.sh)
 
-正式映像整合取決於 #53 進入 main。2026-12-04 00:20（臺北時間）時，#53 的 CI 已通過，PR 仍開啟。已在其 Dockerfile 副本驗證 `output/i54/pr53-dockerfile.patch` 可套用；補丁將容器原生檔案的選擇交給本分支的 `rust/copy-trt-runtime.sh`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
 
 ## 重現
 
@@ -165,9 +180,20 @@ just rust-memory-python-ort-pair
 just rust-memory-build
 just rust-memory-prebuild
 bash tools/rust_memory/check-pr53-images.sh
-just rust-memory-deployment --cuda-image seggpt-i54-pr53-linux:local --trt-image seggpt-i54-pr53-prebuilt:local
 just rust-memory-experiment-summary
 just rust-memory-scan python seggpt-i44-python-slim:local
 just rust-memory-scan rust-cuda seggpt-i54-pr53-linux:local
 just rust-memory-scan rust-tensorrt seggpt-i54-pr53-prebuilt:local
+```
+
+正式映像由同一份 [rust/Dockerfile](../rust/Dockerfile) 建置。先準備 #39 的 `output/i39/models/instance_n{1,2}.onnx`、前述精簡 Python 參考映像及含 Python ORT 的工具映像。以下標籤與本次實測一致。
+
+```sh
+docker tag seggpt-i44-python-slim:local seggpt-i54-python-reference:local
+docker tag seggpt-rust-spike:local seggpt-i54-toolchain:local
+docker build --target runtime -t seggpt-i54-runtime:local rust
+docker build --target runtime --build-arg TRT_BUILDER_RESOURCES=prebuilt -t seggpt-i54-runtime-prebuilt:local rust
+bash tools/rust_memory/prebuild.sh --official
+just rust-memory-deployment
+bash tools/rust_memory/official-runtime-check.sh
 ```
