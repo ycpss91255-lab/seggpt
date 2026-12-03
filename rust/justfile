@@ -49,6 +49,7 @@ _cache:
     ln -sfn ../cargo-registry "{{workspace}}/.cache/issue36-cargo/registry"
 
 test-api: _cache
+    bash "{{source_directory()}}/tests/api-model.sh"
     {{api_cpu}} python -m unittest discover -s tools/i39_golden
     {{api_cpu}} python tools/i39_golden/golden.py --fixture /ws/.cache/i39-api.json
     cmp "{{workspace}}/.cache/i39-api.json" "{{source_directory()}}/seggpt_rs/tests/fixtures/api.json"
