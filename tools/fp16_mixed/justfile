@@ -56,3 +56,7 @@ diagnose:
 
 audit +configs:
     {{container}} {{image}} bash -ec 'for config in "$@"; do for n in 1 2; do python "$0/audit_layers.py" "/ws/output/fp16-mixed/$config" "$n"; done; done' {{tools}} "$@"
+
+strong-fp32-check: _cache
+    nvidia-smi | tee "{{workspace}}/output/fp16-mixed/strong-fp32/nvidia-smi-regression.log"
+    {{container}} {{gpu}} {{trt}} {{cargo}} {{image}} bash ../ort-env.sh cargo test --locked --test tensorrt strong_fp32_n2_matches_pytorch -- --ignored --nocapture

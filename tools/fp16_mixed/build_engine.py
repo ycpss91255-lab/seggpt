@@ -3,6 +3,7 @@ import argparse
 import gc
 from pathlib import Path
 from time import perf_counter
+import subprocess
 
 import onnx
 from onnx import TensorProto, helper
@@ -57,6 +58,23 @@ def save_context(path, engine_path, inputs, outputs):
     onnx.save(model, path)
 
 
+def load_graph(source, cache, n):
+    if n == 1:
+        return onnx.load(source)
+
+    # 原始 N=2 圖在 ORT 可正確執行，但直接交給強型別 TensorRT
+    # 時結果錯誤。先做 ORT 基本最佳化，保留標準 ONNX 運算。
+    prepared = cache / "seggpt_n2-ort-basic.onnx"
+    try:
+        subprocess.run([
+            "/opt/ort/bin/python", str(Path(__file__).with_name("prepare_graph.py")),
+            str(source), str(prepared),
+        ], check=True)
+        return onnx.load(prepared)
+    finally:
+        prepared.unlink(missing_ok=True)
+
+
 def main():
     import tensorrt_bindings as trt
 
@@ -72,7 +90,7 @@ def main():
     basename = f"seggpt_n{args.n}"
     source = OUTPUT / "onnx" / f"{basename}.onnx"
     typed_path = args.cache / f"{basename}-typed.onnx"
-    model = onnx.load(source)
+    model = load_graph(source, args.cache, args.n)
     selected = fp16_nodes(model.graph.node, args.policy)
     if not selected and args.policy != Policy.STRONG_FP32:
         raise ValueError(f"{source} 找不到可切換為 FP16 的算子")
@@ -108,6 +126,7 @@ def main():
     save_context(args.cache / f"{basename}.onnx", engine_path, inputs, outputs)
     write_json(args.output / f"build-n{args.n}.json", {
         "build_s": elapsed,
+        "graph_preparation": "ort-basic" if args.n == 2 else "original",
         "fp16_nodes": sorted(applied),
         "engine": str(engine_path),
         "trt_version": trt.__version__,
