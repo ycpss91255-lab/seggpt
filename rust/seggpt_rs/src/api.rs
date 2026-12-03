@@ -198,10 +198,12 @@ pub(crate) fn to_bytes(data: Pixels<'_>) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
+type PromptShape = ((usize, usize), usize);
+
 pub(crate) fn validate_prompts(
     refs: &[Input<'_>],
     masks: &[Input<'_>],
-) -> std::result::Result<Vec<((usize, usize), usize)>, String> {
+) -> std::result::Result<Vec<PromptShape>, String> {
     if refs.len() != masks.len() {
         return Err(format!(
             "refs ({}) and masks ({}) length mismatch",
