@@ -6,19 +6,19 @@ from time import perf_counter
 
 import onnx
 from onnx import TensorProto, helper
-import tensorrt_bindings as trt
 
-from common import OUTPUT, write_json
 from precision import fp16_nodes, parse_policy
 
 
 def insert_casts(graph, selected):
     nodes = []
+    applied = set()
     for index, node in enumerate(graph.node):
         if node.name not in selected:
             nodes.append(node)
             continue
 
+        applied.add(node.name)
         prefix = f"__fp16_mixed_{index}"
         inputs = []
         for slot, name in enumerate(node.input):
@@ -37,8 +37,11 @@ def insert_casts(graph, selected):
         nodes.append(typed)
         nodes.append(helper.make_node("Cast", typed.output, [output], to=TensorProto.FLOAT))
 
+    if applied != selected:
+        raise ValueError(f"找不到 FP16 算子：{sorted(selected - applied)}")
     graph.ClearField("node")
     graph.node.extend(nodes)
+    return applied
 
 
 def save_context(path, engine_path, inputs, outputs):
@@ -55,6 +58,10 @@ def save_context(path, engine_path, inputs, outputs):
 
 
 def main():
+    import tensorrt_bindings as trt
+
+    from common import OUTPUT, write_json
+
     parser = argparse.ArgumentParser()
     parser.add_argument("policy", type=parse_policy)
     parser.add_argument("n", type=int, choices=(1, 2))
@@ -71,7 +78,7 @@ def main():
         raise ValueError(f"{source} 找不到可切換為 FP16 的算子")
     inputs = list(model.graph.input)
     outputs = list(model.graph.output)
-    insert_casts(model.graph, selected)
+    applied = insert_casts(model.graph, selected)
     onnx.save(model, typed_path)
     del model
     gc.collect()
@@ -100,7 +107,7 @@ def main():
     save_context(args.cache / f"{basename}.onnx", engine_path, inputs, outputs)
     write_json(args.output / f"build-n{args.n}.json", {
         "build_s": elapsed,
-        "fp16_nodes": sorted(selected),
+        "fp16_nodes": sorted(applied),
         "engine": str(engine_path),
         "trt_version": trt.__version__,
     })
