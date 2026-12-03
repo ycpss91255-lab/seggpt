@@ -76,6 +76,8 @@ seggpt/
 
 ## Linux x86-64 Rust 執行映像
 
+Rust aarch64／Jetson 執行映像需實機驗證。見 [#41](https://github.com/ycpss91255-lab/seggpt/issues/41)。
+
 用 Docker 建置執行映像，並在獨立的容器內跑 CPU 測試。測試使用 repo 內的 golden fixture，執行時停用網路。建置映像需要網路。
 
 ```bash

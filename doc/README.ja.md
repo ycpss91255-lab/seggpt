@@ -76,6 +76,8 @@ seggpt/
 
 ## Linux x86-64 向け Rust 実行イメージ
 
+Rust の aarch64／Jetson 向け実行イメージは実機での検証が必要です。[#41](https://github.com/ycpss91255-lab/seggpt/issues/41) を参照してください。
+
 Docker で実行イメージをビルドし、別のコンテナで CPU テストを実行します。テストにはリポジトリ内の golden fixture を使用し、実行時はネットワークを無効にします。ビルドにはネットワーク接続が必要です。
 
 ```bash

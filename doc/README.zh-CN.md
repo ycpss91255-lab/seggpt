@@ -76,6 +76,8 @@ seggpt/
 
 ## Linux x86-64 Rust 运行镜像
 
+Rust aarch64／Jetson 运行镜像需要实机验证。见 [#41](https://github.com/ycpss91255-lab/seggpt/issues/41)。
+
 通过 Docker 构建运行镜像，并在独立的容器内运行 CPU 测试。测试使用仓库内的 golden fixture，运行时禁用网络。构建镜像需要网络。
 
 ```bash

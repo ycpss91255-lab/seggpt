@@ -29,6 +29,8 @@ Jetson / L4T (JetPack 6, aarch64) builds with the same commands — the
 Dockerfile selects an arm64 flavour from `TARGETARCH`; see
 [docker/doc/jetson.md](docker/doc/jetson.md).
 
+The Rust runtime image for aarch64 / Jetson requires validation on physical hardware. See [#41](https://github.com/ycpss91255-lab/seggpt/issues/41).
+
 Inside the container, Python API:
 
 ```python
