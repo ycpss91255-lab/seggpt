@@ -15,6 +15,7 @@ pub enum MemoryExperiment {
 impl MemoryExperiment {
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         match value {
+            None if cfg!(all(target_os = "linux", target_env = "gnu")) => Ok(Self::Trim),
             None | Some("baseline") => Ok(Self::Baseline),
             Some("trim") => Ok(Self::Trim),
             Some("no-cpu-arena") => Ok(Self::NoCpuArena),
@@ -48,9 +49,13 @@ impl MemoryExperiment {
             Self::NoMemoryPattern => builder
                 .with_memory_pattern(false)
                 .map_err(|error| error.to_string()),
-            Self::DeviceInitializers => config(builder, "session.use_device_allocator_for_initializers"),
+            Self::DeviceInitializers => {
+                config(builder, "session.use_device_allocator_for_initializers")
+            }
             Self::NoPrepacking => config(builder, "session.disable_prepacking"),
-            Self::ExternalDirect => config(builder, "session.use_external_initializer_file_buffers_directly"),
+            Self::ExternalDirect => {
+                config(builder, "session.use_external_initializer_file_buffers_directly")
+            }
             Self::Baseline | Self::Trim => Ok(builder),
         }
     }

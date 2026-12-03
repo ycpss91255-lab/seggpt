@@ -1,4 +1,4 @@
-use crate::{api::infer_with, Inference, Input, Mode};
+use crate::{api::infer_with, Inference, Input, MemoryExperiment, Mode};
 use ort::{
     environment::Environment,
     ep,
@@ -97,13 +97,15 @@ impl SegGpt {
             self.session = None;
             let environment = environment()?;
             let cuda = cuda_provider(false, n);
-            let session = Session::builder(&environment)?
+            let memory = MemoryExperiment::from_env()?;
+            let session = memory.configure(Session::builder(&environment)?)?
                 .with_config_entry("session.disable_cpu_ep_fallback", "1")
                 .map_err(|error| error.to_string())?
                 .with_execution_providers([cuda.build().error_on_failure()])
                 .map_err(|error| error.to_string())?
                 .commit_from_file(&path)
                 .map_err(|error| format!("{}：{error}", path.display()))?;
+            memory.after_load()?;
             self.session = Some((mode, n, session));
         }
         Ok(&mut self.session.as_mut().expect("已載入模型").2)
