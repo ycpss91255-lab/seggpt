@@ -14,3 +14,23 @@ pub(crate) fn palette(classes: usize) -> Vec<[u8; 3]> {
     }
     colors
 }
+
+fn by_area(masks: &[Vec<u8>]) -> Vec<usize> {
+    let mut indices: Vec<_> = (0..masks.len()).collect();
+    indices.sort_by_cached_key(|&index| masks[index].iter().filter(|&&value| value > 0).count());
+    indices
+}
+
+pub(crate) fn instance_masks(masks: &[Vec<u8>], ids: &[i64], classes: usize) -> Vec<Vec<u8>> {
+    let mut output = vec![vec![0; masks[0].len()]; classes];
+    for index in by_area(masks) {
+        if let Ok(id) = usize::try_from(ids[index]) {
+            for (pixel, &value) in output[id].iter_mut().zip(&masks[index]) {
+                if value > 0 {
+                    *pixel = 255;
+                }
+            }
+        }
+    }
+    output
+}
