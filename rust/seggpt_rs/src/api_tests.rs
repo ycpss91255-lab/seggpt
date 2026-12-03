@@ -45,3 +45,16 @@ fn python_semantic_argmin_uses_uint8_subtraction_and_first_tie() {
     assert_eq!(json!(actual.chunks_exact(4).collect::<Vec<_>>()), golden["argmin"]);
     assert_eq!(semantic_argmin([[10; 3]], &[[0; 3], [0; 3]], 1), [true, false]);
 }
+
+#[test]
+fn class_ids_check_implicit_counts_and_explicit_lengths() {
+    assert_eq!(class_ids(&[2, 2], None).unwrap(), (2, vec![vec![0, 1]; 2]));
+    assert!(class_ids(&[1, 2], None).is_err());
+    assert!(class_ids(&[1, 2], Some(&[&[0]])).is_err());
+    assert!(class_ids(&[1, 2], Some(&[&[0], &[0]])).is_err());
+    assert_eq!(
+        class_ids(&[1, 2], Some(&[&[-7], &[2, 2]])).unwrap(),
+        (3, vec![vec![-7], vec![2, 2]])
+    );
+    assert_eq!(class_ids(&[1], Some(&[&[-7]])).unwrap().0, 0);
+}
