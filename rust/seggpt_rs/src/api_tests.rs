@@ -82,3 +82,36 @@ fn rejects_unpaired_or_empty_prompts() {
     assert!(validate_prompts(&[rgb], &[]).unwrap_err().contains("length mismatch"));
     assert!(validate_prompts(&[], &[]).is_err());
 }
+
+#[test]
+fn infer_produces_chw_bool_and_keeps_calls_independent() {
+    let rgb = Input { shape: &[1, 2, 3], data: Pixels::U8(&[0; 6]) };
+    let mask = Input { shape: &[2, 1, 2], data: Pixels::Bool(&[true, false, false, true]) };
+    let mut seen = Vec::new();
+    let mut forward = |mode, n, images: &[f32], labels: &[f32]| {
+        assert_eq!(n, 3);
+        assert_eq!(images.len(), 3 * 3 * 2 * 448 * 448);
+        assert_eq!(images.len(), labels.len());
+        seen.push(mode);
+        Ok((vec![0.0; 3 * 448 * 448], 12.0))
+    };
+    let result = infer_with(rgb, &[rgb; 3], &[mask; 3], Mode::Instance, None, &mut forward).unwrap();
+    assert_eq!(result.shape, [2, 1, 2]);
+    assert_eq!(result.mask, [true; 4]);
+    assert_eq!(result.class_id, [0, 1]);
+    assert!(result.inference_latency_ms > 0.0);
+    assert_eq!(result.gpu_mem_mb, 12.0);
+
+    let result = infer_with(rgb, &[rgb; 3], &[mask; 3], Mode::Semantic, None, &mut forward).unwrap();
+    assert_eq!(result.shape, [2, 1, 2]);
+    assert!(result.mask.chunks_exact(2).all(|plane| plane[0] == plane[1]));
+    assert_ne!(result.mask[0], result.mask[2]);
+    let result = infer_with(
+        rgb, &[rgb; 3], &[mask; 3], Mode::Instance,
+        Some(&[&[-7, -3][..]; 3]), &mut forward,
+    ).unwrap();
+    assert_eq!(result.shape, [0, 1, 2]);
+    assert!(result.mask.is_empty());
+    assert!(result.class_id.is_empty());
+    assert_eq!(seen, [Mode::Instance, Mode::Instance, Mode::Semantic]);
+}
