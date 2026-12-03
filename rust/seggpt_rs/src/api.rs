@@ -65,3 +65,28 @@ pub(crate) fn semantic_argmin(
     }
     result
 }
+
+pub(crate) fn class_ids(
+    counts: &[usize],
+    supplied: Option<&[&[i64]]>,
+) -> Result<(usize, Vec<Vec<i64>>), String> {
+    if let Some(ids) = supplied {
+        if ids.len() != counts.len() || !ids.iter().zip(counts).all(|(ids, &count)| ids.len() == count) {
+            return Err("class_id 必須對應每張參考遮罩的通道數".into());
+        }
+        let max_id = ids.iter().flat_map(|ids| ids.iter().copied()).max().unwrap_or(-1);
+        let classes = if max_id < 0 {
+            0
+        } else {
+            usize::try_from(max_id).ok().and_then(|value| value.checked_add(1))
+                .ok_or("class_id 超出可表示的類別數")?
+        };
+        return Ok((classes, ids.iter().map(|ids| ids.to_vec()).collect()));
+    }
+    let count = *counts.first().ok_or("至少需要一張參考遮罩")?;
+    if counts.iter().any(|&other| other != count) {
+        return Err(format!("各參考遮罩的通道數須一致：{counts:?}"));
+    }
+    let ids: Vec<_> = (0..count as i64).collect();
+    Ok((count, vec![ids; counts.len()]))
+}
