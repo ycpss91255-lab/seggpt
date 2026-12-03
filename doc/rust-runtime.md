@@ -25,3 +25,13 @@ docker run --rm --network none --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro
 ```
 
 CPU 測試容器關閉網路，並使用 repo 內的 golden fixture。額外需要 DAVIS 與 OpenCV 的前處理比對仍可用 `just --justfile rust/justfile test` 執行。GPU 冒煙測試使用 repo 內的 hmbb 圖片及預期遮罩，確認輸出遮罩的尺寸、PNG 格式及二值像素後，計算前景 IoU 與像素一致率。通過門檻為 mIoU > 0.9。
+
+## 驗收紀錄
+
+- `just rust-runtime-test --no-cache` 重建 CPU 測試映像，並在無網路、未掛載工作區的容器中通過 24 項測試。另有 5 項需外部資料或 GPU 的測試由本地 recipe 執行。
+- 本地 DAVIS／hmbb 的 36 個案例在 Rust 與 OpenCV／NumPy 之間逐位元一致。
+- 本機 WSL2／RTX 5070 Ti（測前 `nvidia-smi` 顯示利用率 0%，無執行中的程序）。指定 `--build-context native=<本機程式庫目錄>`，重用已取得的 ORT 1.31.1、CUDA 13、cuDNN 9.28.1.4 和 TensorRT 10.16.1.11。無快取建置與 CLI `--help` 檢查共 **245.93 秒**，未計入準備程式庫目錄的時間。Docker 回報映像大小 **12,404,804,901 bytes（12.4 GB）**。
+- 上述 runtime 的 CUDA FP32 hmbb（兩組 prompt）通過，**mIoU 0.938383046**、像素一致率 **0.998878571**。第一次 `SegGpt::infer` 耗時 **10,367.875 ms**，包含模型及 session 初始化。
+- 在同一映像使用既有 TensorRT 10 engine 執行 DAVIS `bike-packing-n1`。ORT profile 確認有 `TensorrtExecutionProvider` 節點。暖機 3 次後，10 次 session 延遲中位數 **92.39 ms**，前處理、推論與後處理合計中位數 **100.96 ms**。
+- 從網路取得套件的無快取 runtime 建置成功，耗時 **3,779.56 秒**（約 63 分鐘，主要耗在下載）。Docker 回報 **12,317,487,345 bytes（12.32 GB）**。使用 cuDNN 9.29.0.40 的該映像，hmbb mIoU 仍為 **0.938383046**，像素一致率 **0.998878571**，第一次推論含初始化為 **10,332.233 ms**。
+- 網路建置的映像也確認有 TensorRT EP 節點。使用同一個既有 engine，10 次 session 延遲中位數為 **92.739 ms**，端到端中位數為 **101.478 ms**。
