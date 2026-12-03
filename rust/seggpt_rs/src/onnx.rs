@@ -71,6 +71,11 @@ impl SegGpt {
         }
     }
 
+    /// 在接收推論前載入指定模型，並完成 session 載入後的記憶體回收。
+    pub fn prepare(&mut self, mode: Mode, n: usize) -> Result<()> {
+        self.session(mode, n).map(|_| ())
+    }
+
     /// 輸入影像為 HWC RGB，輸入遮罩為 CHW 或 HW。每次推論獨立處理 prompt。
     pub fn infer(
         &mut self,

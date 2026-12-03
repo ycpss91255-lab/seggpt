@@ -1,11 +1,18 @@
 use image::{GrayImage, RgbImage};
 use seggpt_rs::{Input, Mode, Pixels, SegGpt};
-use std::{env, error::Error, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    error::Error,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 const USAGE: &str = "Usage: seggpt-infer MODEL_DIR TARGET OUTPUT REF MASK [REF MASK ...]
 Run CUDA FP32 instance segmentation. Images and masks use PNG.
 MODEL_DIR must contain instance_nN.onnx for N reference pairs.
-  --tensorrt-context  Load a prebuilt instance_nN_ctx.onnx and its relative engine.";
+  --tensorrt-context  Load a prebuilt instance_nN_ctx.onnx and its relative engine.
+  --measure           Report IDLE / INFER / DONE and wait for RUN / EXIT on stdin.";
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -20,7 +27,18 @@ fn rgb_shape(image: &RgbImage) -> [usize; 3] {
     [image.height() as usize, image.width() as usize, 3]
 }
 
-fn infer(args: &[PathBuf], tensorrt_context: bool) -> Result<()> {
+fn checkpoint(event: &str, signal: &str) -> Result<()> {
+    println!("{event}");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    if line.trim_end() != signal {
+        return Err(format!("expected {signal} after {event}").into());
+    }
+    Ok(())
+}
+
+fn infer(args: &[PathBuf], tensorrt_context: bool, measure: bool) -> Result<()> {
     let target = image::open(&args[1])?.into_rgb8();
     let target_shape = rgb_shape(&target);
     let mut images = Vec::new();
@@ -52,6 +70,12 @@ fn infer(args: &[PathBuf], tensorrt_context: bool) -> Result<()> {
     } else {
         SegGpt::new(&args[0])
     };
+    if measure {
+        model.prepare(Mode::Instance, refs.len())?;
+        checkpoint("IDLE", "RUN")?;
+        println!("INFER");
+        io::stdout().flush()?;
+    }
     let result = model.infer(
         rgb_input(&target, &target_shape),
         &refs,
@@ -59,6 +83,9 @@ fn infer(args: &[PathBuf], tensorrt_context: bool) -> Result<()> {
         Mode::Instance,
         None,
     )?;
+    if measure {
+        checkpoint("DONE", "EXIT")?;
+    }
     let pixels = result
         .mask
         .into_iter()
@@ -74,9 +101,12 @@ fn infer(args: &[PathBuf], tensorrt_context: bool) -> Result<()> {
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
     let mut tensorrt_context = false;
+    let mut measure = false;
     while let Some(flag) = args.peek() {
         if flag == "--tensorrt-context" {
             tensorrt_context = true;
+        } else if flag == "--measure" {
+            measure = true;
         } else {
             break;
         }
@@ -91,7 +121,7 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     }
-    if let Err(error) = infer(&args, tensorrt_context) {
+    if let Err(error) = infer(&args, tensorrt_context, measure) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
