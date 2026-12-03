@@ -56,6 +56,8 @@ def main():
         log.write(json.dumps(command) + "\n")
         log.flush()
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+    if any("error" in result for result in results):
+        raise SystemExit(f"部分 RSS 取樣失敗，請讀 {out / 'rss.json'}")
 
 
 if __name__ == "__main__":
