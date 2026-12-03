@@ -58,3 +58,20 @@ fn class_ids_check_implicit_counts_and_explicit_lengths() {
     );
     assert_eq!(class_ids(&[1], Some(&[&[-7]])).unwrap().0, 0);
 }
+
+#[test]
+fn validates_input_shape_dtype_range_and_resolution() {
+    let rgb = Input { shape: &[1, 2, 3], data: Pixels::U8(&[0; 6]) };
+    assert_eq!(image_dimensions(rgb).unwrap(), (2, 1));
+    assert!(image_dimensions(Input { shape: &[1, 2, 1], ..rgb }).is_err());
+    assert!(image_dimensions(Input { shape: &[1, 3, 3], ..rgb }).is_err());
+    assert!(image_dimensions(Input { data: Pixels::Bool(&[true; 6]), ..rgb }).is_err());
+    assert!(image_dimensions(Input { data: Pixels::F32(&[f32::NAN; 6]), ..rgb }).is_err());
+    let mask = Input { shape: &[1, 2], data: Pixels::Bool(&[true, false]) };
+    assert_eq!(mask_channels(mask, (2, 1)).unwrap(), 1);
+    assert!(mask_channels(mask, (1, 2)).is_err());
+    assert!(mask_channels(Input { shape: &[1, 1, 1, 2], ..mask }, (2, 1)).is_err());
+    assert!(mask_channels(Input { data: Pixels::F32(&[1.1, 0.0]), ..mask }, (2, 1)).is_err());
+    assert!(mask_channels(Input { data: Pixels::F32(&[-0.1, 0.0]), ..mask }, (2, 1)).is_err());
+    assert_eq!(to_bytes(Pixels::F32(&[0.001, 0.5, 1.0])).as_ref(), [0, 127, 255]);
+}
