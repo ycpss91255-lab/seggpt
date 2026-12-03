@@ -5,15 +5,17 @@ out="$workspace/output/i44"
 mkdir -p "$out"
 date -u +%FT%TZ > "$out/audit-date.txt"
 crate=$(cat "$out/rust-source.txt")
-docker run --rm -v "$workspace:/ws" -w "$crate" \
+docker run --rm -v "$workspace:/ws" \
+    -e "I44_TOOLS=/ws/$(realpath --relative-to="$workspace" tools/deploy_quant)" -w "$crate" \
     -e CARGO_HOME=/ws/.cache/i44-cargo -e CARGO_TARGET_DIR=/ws/.cache/i44-geiger-target \
     -e RUSTUP_HOME=/ws/.cache/i44-rustup \
-    seggpt-rust-spike:local bash -uc '
+    seggpt-rust-spike:local bash -uo pipefail -c '
     out=/ws/output/i44
     rustc --version || exit
     export RUSTC="$(rustup which --toolchain 1.92.0 rustc)"
     "$RUSTC" --version
-    cargo tree --locked --edges normal --no-dedupe -p seggpt_rs --prefix none --format "{p}" > "$out/cargo-tree.txt"
+    cargo tree --locked --edges normal --no-dedupe -p seggpt_rs --prefix none --format "{p}" \
+        | python "$I44_TOOLS/counts.py" > "$out/cargo-tree.txt"
     grep -Enr "\bunsafe\b" --include="*.rs" src > "$out/project-unsafe.txt"
     echo $? > "$out/project-unsafe.exit"
     for tool in audit geiger; do

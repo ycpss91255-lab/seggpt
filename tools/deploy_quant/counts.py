@@ -40,3 +40,15 @@ def geiger_counts(raw):
         for kind, tally in package["unsafety"]["used"].items():
             counts[kind] += tally["unsafe_"]
     return dict(counts)
+
+
+def normalize_cargo_tree(raw):
+    import re
+
+    return re.sub(r" \(/ws/[^\n()]*\)(?=\s*(?:$|\(\*\)))", "", raw, flags=re.MULTILINE)
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.stdout.write(normalize_cargo_tree(sys.stdin.read()))

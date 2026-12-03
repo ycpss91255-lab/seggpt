@@ -9,7 +9,8 @@ git archive "$commit" rust/seggpt_rs | tar -x -C "$stage"
 crate="$stage/rust/seggpt_rs"
 mkdir -p "$crate/src/bin" "$out/binaries"
 cp tools/deploy_quant/worker.rs "$crate/src/bin/deploy_quant.rs"
-docker run --rm -v "$workspace:/ws" -w "/ws/${crate#"$workspace"/}" \
+docker run --rm -v "$workspace:/ws" \
+    -e "I44_TOOLS=/ws/$(realpath --relative-to="$workspace" tools/deploy_quant)" -w "/ws/${crate#"$workspace"/}" \
     -e CARGO_HOME=/ws/.cache/i44-cargo -e CARGO_TARGET_DIR=/ws/.cache/i44-target \
     -e RUSTUP_HOME=/ws/.cache/i44-rustup seggpt-rust-spike:local bash -euc '
     rustc --version
@@ -17,7 +18,7 @@ docker run --rm -v "$workspace:/ws" -w "/ws/${crate#"$workspace"/}" \
     cp "$CARGO_TARGET_DIR/release/deploy_quant" /ws/output/i44/binaries/
     strip /ws/output/i44/binaries/deploy_quant
     cargo tree --locked --edges normal --no-dedupe --prefix none --format "{p}" \
-        > /ws/output/i44/cargo-tree.txt
+        | python "$I44_TOOLS/counts.py" > /ws/output/i44/cargo-tree.txt
 '
 printf '%s\n' "$commit" > "$out/rust-revision.txt"
 printf '%s\n' "/ws/${crate#"$workspace"/}" > "$out/rust-source.txt"
