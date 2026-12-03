@@ -19,3 +19,11 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(summarize_layers(layers), {
             "fp16": 1, "fp32": 1, "mixed": 1, "fused": 1, "unknown": 1,
         })
+
+    def test_explicit_fusion_does_not_claim_internal_precision(self):
+        result = summarize_layers([{
+            "LayerType": "fusion",
+            "Inputs": [{"Format/Datatype": "Half"}],
+            "Outputs": [{"Format/Datatype": "Half"}],
+        }])
+        self.assertEqual((result["fused"], result["fp16"]), (1, 0))
