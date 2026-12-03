@@ -26,6 +26,12 @@ docker run --rm --network none --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl:ro
 
 CPU 測試容器關閉網路，並使用 repo 內的 golden fixture。額外需要 DAVIS 與 OpenCV 的前處理比對仍可用 `just --justfile rust/justfile test` 執行。GPU 冒煙測試使用 repo 內的 hmbb 圖片及預期遮罩，確認輸出遮罩的尺寸、PNG 格式及二值像素後，計算前景 IoU 與像素一致率。通過門檻為 mIoU > 0.9。
 
+## 本機快取與驗證範圍
+
+本次建置重用的 native 程式庫及量測暫存放在 `/home/cyc/seggpt_ws/.cache/`。Dockerfile 步驟產生的映像層快取由 rootless Docker 的 BuildKit 管理。使用 `--no-cache` 會重新執行建置步驟。
+
+Rust aarch64／Jetson 映像需實機驗證。建置時間、映像大小與推論效能待實測後再記錄。見 [#41](https://github.com/ycpss91255-lab/seggpt/issues/41)。
+
 ## 驗收紀錄
 
 - `just rust-runtime-test --no-cache` 重建 CPU 測試映像，並在無網路、未掛載工作區的容器中通過 24 項測試。另有 5 項需外部資料或 GPU 的測試由本地 recipe 執行。
