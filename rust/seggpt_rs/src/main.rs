@@ -127,12 +127,36 @@ fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
     cuda
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Provider {
+    Cuda,
+    CudaTf32,
+    TensorRt,
+    TensorRtFp16,
+    TensorRtLayerNorm,
+    TensorRtMixed,
+}
+
+fn parse_ep(name: &str) -> Result<Provider> {
+    match name {
+        "cuda" => Ok(Provider::Cuda),
+        "cuda-tf32" => Ok(Provider::CudaTf32),
+        "tensorrt" => Ok(Provider::TensorRt),
+        "tensorrt-fp16" => Ok(Provider::TensorRtFp16),
+        "tensorrt-fp16-layernorm" => Ok(Provider::TensorRtLayerNorm),
+        "tensorrt-mixed" => Ok(Provider::TensorRtMixed),
+        _ => Err(format!("不支援的執行提供者 {name}").into()),
+    }
+}
+
 fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static str, ep::TensorRT) {
-    let fp16 = provider == "tensorrt-fp16";
-    let cache = if fp16 {
-        "/ws/.cache/trt-fp16"
-    } else {
-        "/ws/.cache/trt"
+    let layernorm = provider == "tensorrt-fp16-layernorm";
+    let fp16 = layernorm || provider == "tensorrt-fp16";
+    let cache = match provider {
+        "tensorrt-fp16-layernorm" => "/ws/.cache/trt-fp16-layernorm-fp32",
+        "tensorrt-fp16" => "/ws/.cache/trt-fp16",
+        "tensorrt-mixed" => "/ws/.cache/trt-fp16-mixed",
+        _ => "/ws/.cache/trt",
     };
     let options = ep::TensorRT::default()
         .with_fp16(fp16)
@@ -140,7 +164,16 @@ fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static 
         .with_engine_cache(true)
         .with_engine_cache_path(cache)
         .with_engine_cache_prefix(format!("seggpt_n{n}"));
+    let options = if layernorm { options.with_layer_norm_fp32_fallback(true) } else { options };
     (cache, options)
+}
+
+fn resolve_model_path(kind: Provider, directory: Option<&Path>, n: usize) -> Result<PathBuf> {
+    if kind == Provider::TensorRtMixed && directory.is_none() {
+        return Err("tensorrt-mixed 需要 --model-dir".into());
+    }
+    Ok(directory.unwrap_or_else(|| Path::new("/ws/output/onnx"))
+        .join(format!("seggpt_n{n}.onnx")))
 }
 
 fn create_session(
@@ -148,10 +181,15 @@ fn create_session(
     provider: &str,
     n: usize,
     profile: Option<&Path>,
+    model_dir: Option<&Path>,
+    engine_cache: Option<&Path>,
 ) -> Result<Session> {
-    let providers = if matches!(provider, "tensorrt" | "tensorrt-fp16") {
+    let kind = parse_ep(provider)?;
+    let providers = if !matches!(kind, Provider::Cuda | Provider::CudaTf32) {
         let (cache, options) = tensorrt_provider(provider, n, profile.is_some());
+        let cache = engine_cache.unwrap_or_else(|| Path::new(cache));
         fs::create_dir_all(cache)?;
+        let options = options.with_engine_cache_path(cache.to_string_lossy());
         vec![
             options.build().error_on_failure(),
             ep::CUDA::default()
@@ -164,7 +202,7 @@ fn create_session(
             .build()
             .error_on_failure()]
     };
-    let path = format!("/ws/output/onnx/seggpt_n{n}.onnx");
+    let path = resolve_model_path(kind, model_dir, n)?;
     let mut builder = Session::builder(environment)?
         .with_config_entry("session.disable_cpu_ep_fallback", "1")
         .map_err(|error| error.to_string())?;
@@ -240,11 +278,15 @@ fn main() -> Result<()> {
     let mut case_id = None;
     let mut prompt_count = None;
     let mut sweep = false;
+    let mut model_dir = None;
+    let mut engine_cache = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dump-preproc" => dump = true,
             "--output" => out = Some(PathBuf::from(args.next().ok_or("--output 需要路徑")?)),
             "--ep" => provider = Some(args.next().ok_or("--ep 需要執行提供者")?),
+            "--model-dir" => model_dir = Some(PathBuf::from(args.next().ok_or("--model-dir 需要路徑")?)),
+            "--engine-cache" => engine_cache = Some(PathBuf::from(args.next().ok_or("--engine-cache 需要路徑")?)),
             "--case" => case_id = Some(args.next().ok_or("--case 需要案例 ID")?),
             "--n" => {
                 let n = args.next().ok_or("--n 需要 prompt 數量")?.parse()?;
@@ -257,11 +299,14 @@ fn main() -> Result<()> {
             _ => return Err(format!("不支援的參數 {arg}").into()),
         }
     }
-    match provider.as_deref() {
-        Some("tensorrt" | "tensorrt-fp16") => std::env::set_var("NVIDIA_TF32_OVERRIDE", "0"),
-        Some("cuda" | "cuda-tf32") => {}
+    match provider.as_deref().map(parse_ep).transpose()? {
+        Some(Provider::Cuda | Provider::CudaTf32) => {}
+        Some(kind) => {
+            resolve_model_path(kind, model_dir.as_deref(), 1)?;
+            std::env::set_var("NVIDIA_TF32_OVERRIDE", "0");
+        }
         None if dump => {}
-        _ => return Err("請指定 --ep cuda|cuda-tf32|tensorrt|tensorrt-fp16，或使用 --dump-preproc".into()),
+        None => return Err("請指定 --ep 或使用 --dump-preproc".into()),
     }
     let out = out.unwrap_or_else(|| {
         PathBuf::from(format!(
@@ -308,7 +353,7 @@ fn main() -> Result<()> {
             if group.peek().is_none() {
                 continue;
             }
-            let mut session = create_session(&environment, &provider, n, profile.as_deref())?;
+            let mut session = create_session(&environment, &provider, n, profile.as_deref(), model_dir.as_deref(), engine_cache.as_deref())?;
             for value in group {
                 let case = Case::load(data, value)?;
                 run_case(&mut session, &case, &out.join(&case.id), dump)?;
@@ -359,5 +404,47 @@ mod tests {
         assert!(eight.contains("gpu_mem_limit"));
         assert!(eight.contains("16106127360"));
         assert!(eight.contains("cudnn_conv_use_max_workspace"));
+    }
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::{parse_ep, tensorrt_provider, Provider};
+
+    #[test]
+    fn parses_experimental_tensorrt_providers() {
+        assert_eq!(parse_ep("tensorrt-fp16-layernorm").unwrap(), Provider::TensorRtLayerNorm);
+        assert_eq!(parse_ep("tensorrt-mixed").unwrap(), Provider::TensorRtMixed);
+        assert!(parse_ep("tensorrt-unknown").is_err());
+    }
+
+    #[test]
+    fn sets_layernorm_fallback_and_separates_engine_caches() {
+        let (cache, options) = tensorrt_provider("tensorrt-fp16-layernorm", 1, false);
+        assert_ne!(cache, tensorrt_provider("tensorrt-fp16", 1, false).0);
+        let options = format!("{options:?}");
+        assert!(options.contains(r#""trt_fp16_enable": "true""#));
+        assert!(options.contains(r#""trt_layer_norm_fp32_fallback": "true""#));
+        let (_, mixed) = tensorrt_provider("tensorrt-mixed", 1, false);
+        assert!(format!("{mixed:?}").contains(r#""trt_fp16_enable": "false""#));
+    }
+}
+
+#[cfg(test)]
+mod model_path_tests {
+    use super::{resolve_model_path, Path, Provider};
+
+    #[test]
+    fn selects_explicit_mixed_context_for_prompt_count() {
+        let dir = Path::new("/workspace/contexts");
+        assert_eq!(
+            resolve_model_path(Provider::TensorRtMixed, Some(dir), 2).unwrap(),
+            dir.join("seggpt_n2.onnx")
+        );
+        assert!(resolve_model_path(Provider::TensorRtMixed, None, 1).is_err());
+        assert_eq!(
+            resolve_model_path(Provider::TensorRt, None, 1).unwrap(),
+            Path::new("/ws/output/onnx/seggpt_n1.onnx")
+        );
     }
 }
