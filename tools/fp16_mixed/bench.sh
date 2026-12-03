@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "$1" == --plan ]]; then
+    printf '%s\n' "$3/engines/$2" "$4/$2/nvidia-smi.log"
+    exit
+fi
+
 config=$1
 cache=$2
 runner=/ws/.cache/fp16-mixed/target/release/seggpt_rs
-out="/ws/output/fp16-mixed/$config"
-scratch=$(mktemp -d "$cache/engines.XXXXXX")
-mkdir -p "$out"
+root=/ws/output/fp16-mixed
+out="$root/$config"
+scratch="$cache/engines/$config"
+export PYTHONPATH="$cache/python:$PWD/tools/onnx_export"
+export NVIDIA_TF32_OVERRIDE=0
+
 case "$config" in
     tensorrt|tensorrt-fp16|tensorrt-fp16-layernorm)
         ep=$config
         model=()
+        mkdir -p "$scratch" "$out"
+        # 重跑以相同配置目錄冷建置，只清除此配置的 engine 和 profile。
+        find "$scratch" -maxdepth 1 -type f \
+            \( -name 'seggpt_n[12]_*.engine' -o -name 'seggpt_n[12]_*.profile' \) -delete
         ;;
     autocast|attention-fp32|decoder-fp32|last4-fp32|early-mlp-fp16)
         ep=tensorrt-mixed
         model=(--model-dir "$scratch")
+        mkdir -p "$scratch" "$out"
         for n in 1 2; do
-            PYTHONPATH="/ws/.cache/fp16-mixed/python:$PWD/tools/onnx_export" \
-                NVIDIA_TF32_OVERRIDE=0 python tools/fp16_mixed/build_engine.py \
+            python tools/fp16_mixed/build_engine.py \
                 "$config" "$n" "$scratch" "$out" 2>&1 | tee "$out/build-n$n.log"
         done
         ;;

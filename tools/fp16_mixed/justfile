@@ -37,12 +37,15 @@ build: _cache
     {{container}} {{cargo}} {{image}} cargo build --locked --release
 
 torch *args: _cache
-    nvidia-smi
+    mkdir -p "{{workspace}}/output/fp16-mixed/torch-autocast"
+    if [[ -z "${1:-}" ]]; then nvidia-smi | tee "{{workspace}}/output/fp16-mixed/torch-autocast/nvidia-smi.log"; else nvidia-smi | tee "{{workspace}}/output/fp16-mixed/torch-autocast/nvidia-smi-trace.log"; fi
     {{container}} {{gpu}} -e SEGGPT_PRECISION=fp32 {{image}} python {{tools}}/torch_autocast.py "$@" 2>&1 | tee "{{workspace}}/output/fp16-mixed/torch${1:-}.log"
 
 trt config: _cache
-    nvidia-smi
+    [[ "$1" =~ ^[a-z0-9-]+$ ]]
+    mapfile -t plan < <(bash "{{source_directory()}}/bench.sh" --plan "$1" "{{workspace}}/.cache/fp16-mixed" "{{workspace}}/output/fp16-mixed"); mkdir -p "$(dirname "${plan[1]}")"; nvidia-smi | tee "${plan[1]}"
     {{container}} {{gpu}} {{trt}} {{image}} bash rust/ort-env.sh bash {{tools}}/bench.sh "$1" {{cache}}
 
 summary +configs:
     args=(); for config in "$@"; do args+=("{{out}}/$config"); done; {{container}} {{image}} python {{tools}}/summary.py "${args[@]}"
+
