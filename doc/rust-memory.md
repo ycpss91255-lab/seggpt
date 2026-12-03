@@ -124,3 +124,36 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 | `seggpt-i54-pr53-prebuilt:local` | 5.113 | 0 個 | 0.938383046 | CUDA 36/36，TensorRT EPContext 36/36 |
 
 候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。36 案例使用映像的發布 `seggpt_rs` 並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。 [候選映像 Dockerfile](../tools/rust_memory/docker/Pr53.Dockerfile) [映像驗收腳本](../tools/rust_memory/check-pr53-images.sh)
+
+## 依 #44 口徑重測
+
+2026-12-03 至 04 日（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、Linux amd64 量測。下表保留 #44 的原始 `statm` 取樣與計時邊界，各取三輪中位數。精簡 Python 使用 #44 映像。兩個 Rust 候選使用各自瘦身後的原生函式庫，並以本分支編譯的 Rust worker 驗證 Linux glibc 預設。兩組 Rust CLI 預設各通過 36/36，最差一致率皆為 0.99999756。
+
+| 部署配置 | 映像 GB | 冷啟動 s | 閒置 RSS MiB | 推論峰值 RSS MiB | Trivy 唯一 CVE |
+|---|---:|---:|---:|---:|---:|
+| 精簡 Python | 10.579 | 26.46 | 767.9 | 1,463.5 | 246 |
+| Rust CUDA，Linux builder 映像 | 8.715 | 10.95 | 508.5 | 1,212.8 | 24 |
+| Rust TensorRT，預建引擎專用映像 | 5.113 | 3.98 | 728.3 | 744.8 | 24 |
+
+Trivy 使用 #44 同一個 2026-12-02 19:16:36 UTC 快照，沿用 #44 的唯一公告統計。精簡 Python 共有 264 筆公告，涵蓋 OS 與語言套件。兩個 Rust 候選和 #53 原始映像各 24 筆，medium 21 筆、low 3 筆，來源為 OS 套件。手動複製的 GPU 函式庫在掃描中的辨識範圍有限。本分支 lockfile 另外以相同的 RustSec 快照 `95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b` 重掃，結果為 0 筆漏洞及一筆 `pin-project-lite 0.2.18` yanked 警告。原始資料在 `output/i54/deployment/` 與 `output/i54/cargo-audit.json`。
+
+**結論**。實測的兩組 Rust 部署在映像大小、冷啟動、閒置與峰值 RSS、可辨識套件的 CVE 都低於精簡 Python。TensorRT 的結果取自離線預建 EPContext；傳統 cache 加 trim 的閒置 RSS 仍為 2,433.7 MiB，空 cache 基線冷啟動仍為 67.34 s。EPContext 的 N=2 端到端延遲在交替重測高出 16.17 ms，純推論高出 1.23 ms，這部分仍有取捨。Jetson Orin 的共享記憶體壓力、冷啟動和本機引擎結果留待實機量測。 [#41 實機項目](https://github.com/ycpss91255-lab/seggpt/issues/41#issuecomment-7382933801)
+
+正式映像整合取決於 #53 進入 main。2026-12-04 00:20（臺北時間）時，#53 的 CI 已通過，PR 仍開啟。已在其 Dockerfile 副本驗證 `output/i54/pr53-dockerfile.patch` 可套用；補丁將容器原生檔案的選擇交給本分支的 `rust/copy-trt-runtime.sh`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
+
+## 重現
+
+在 repo 根目錄執行。需要 #44 的精簡 Python 與 Rust 映像、#53 原始 runtime 映像，以及工作區內的案例、PyTorch FP32 結果和 ONNX 模型。新產生的 engine 位於工作區 `.cache/i54/`，量測產物位於 `output/i54/`。首次預建以新的 engine cache 起跑，以便 ORT 寫出 EPContext。
+
+```sh
+just rust-memory-baseline
+just rust-memory-summary
+just rust-memory-build
+just rust-memory-prebuild
+bash tools/rust_memory/check-pr53-images.sh
+just rust-memory-deployment --cuda-image seggpt-i54-pr53-linux:local --trt-image seggpt-i54-pr53-prebuilt:local
+just rust-memory-experiment-summary
+just rust-memory-scan python seggpt-i44-python-slim:local
+just rust-memory-scan rust-cuda seggpt-i54-pr53-linux:local
+just rust-memory-scan rust-tensorrt seggpt-i54-pr53-prebuilt:local
+```
