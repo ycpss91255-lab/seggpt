@@ -4,7 +4,7 @@ from collections import Counter
 from functools import wraps
 from time import perf_counter
 
-from common import OUTPUT, cases, load, save_result, write_json
+from common import OUTPUT, cases, load, postprocess, save_result, write_json
 from torch_ref import backend, capture_reference, configure_reference_precision, torch
 
 
@@ -52,6 +52,8 @@ def main():
     args = parser.parse_args()
     ref = backend()
     configure_reference_precision("fp32")
+    if not str(ref.service._device).startswith("cuda"):
+        raise RuntimeError("PyTorch autocast 量測需要 CUDA")
     model = ref.service._predictor.model
     forward = model.forward
 
@@ -81,6 +83,8 @@ def main():
                 latency["end_to_end_ms"].append(elapsed)
                 latency["prompt_ms"].append(result["inference_latency_ms"])
         mask, pred = capture_reference(ref, target, refs, masks)
+        if not (postprocess(pred, target.shape) == mask).all():
+            raise ValueError(f"raw pred 重建的 mask 與 backend 不符：{case['id']}")
         save_result(OUTPUT / "fp16-mixed/torch-autocast", case, mask, pred, latency)
 
 
