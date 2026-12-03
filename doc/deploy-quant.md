@@ -4,7 +4,7 @@
 
 ## 精簡 Python 與 Rust 的部署差距
 
-精簡 Python 映像的 Docker 本機占用為 10.579 GB，Rust 為 6.149 GB，相差 4.430 GB。上游 Conda 版保留為參考。三者都使用 workspace 掛載模型與資料。Python 使用 CUDA 12.8／cuDNN 9.7.1，Rust 使用 CUDA 13／cuDNN 9，且 Rust 映像包含 TensorRT 10 與 Linux sm_120、PTX engine 建置資源。
+精簡 Python 映像的 Docker 本機占用為 10.579 GB，Rust 為 6.149 GB，相差 4.430 GB。同一個 DAVIS FP32 案例，精簡 Python 到首推完成的中位數為 24.94 秒，Rust CUDA 為 9.24 秒。上游 Conda 版保留為參考。三者都使用 workspace 掛載模型與資料。Python 使用 CUDA 12.8／cuDNN 9.7.1，Rust 使用 CUDA 13／cuDNN 9，且 Rust 映像包含 TensorRT 10 與 Linux sm_120、PTX engine 建置資源。
 
 | 指標 | 上游 Conda（參考） | 精簡 Python | Rust |
 | --- | --- | --- | --- |
@@ -56,23 +56,20 @@ ORT 的 session 和 operator、CUDA 與 cuDNN kernels、TensorRT parser/builder/
 
 ## 冷啟動與常駐記憶體
 
-兩邊使用 DAVIS `bike-packing-n1`、N=1、FP32、關閉 TF32，從全新的容器程序載入模型並執行一次推論。量測用 Linux `/proc/<pid>/stat` 的工作程序啟動時間到首次推論及後處理完成，扣除閒置採樣時的握手等待。模型初始化後、送入請求前取閒置值。推論期間輪詢核心的 `statm` 與 WSL 可回報的 `nvidia-smi memory.used`，GPU 記憶體是全卡讀值。量測期間執行 `nvidia-smi --query-compute-apps=pid,used_gpu_memory --format=csv` 只得到標頭，沒有可用的每程序數值。計時或採樣無法觀察到的瞬時記憶體峰值可能更高。TensorRT 空 cache 每輪新建專用目錄，再由新的程序重用該輪產出的 engine。磁碟與驅動的其他快取採執行時自然狀態。
+三個基線均使用 DAVIS `bike-packing-n1`、N=1、FP32、關閉 TF32，從全新的容器程序載入模型並執行一次推論。量測用 Linux `/proc/<pid>/stat` 的工作程序啟動時間到首次推論及後處理完成，扣除閒置採樣時的握手等待。模型初始化後、送入請求前取閒置值。推論期間輪詢核心的 `statm` 與 WSL 可回報的 `nvidia-smi memory.used`，GPU 記憶體是全卡讀值。量測期間執行 `nvidia-smi --query-compute-apps=pid,used_gpu_memory --format=csv` 只得到標頭，沒有可用的每程序數值。計時或採樣無法觀察到的瞬時記憶體峰值可能更高。TensorRT 空 cache 每輪新建專用目錄，再由新的程序重用該輪產出的 engine。磁碟與驅動的其他快取採執行時自然狀態。
 
-| 中位數（每模式 3 輪） | Python | Rust CUDA | TensorRT 空 cache | TensorRT 有 cache |
-| --- | ---: | ---: | ---: | ---: |
-| 啟動到首推完成（秒） | 24.95 | 9.24 | 58.96 | 16.42 |
-| 閒置 host RSS（MiB） | 812.1 | 1625.4 | 7497.4 | 5677.5 |
-| 推論期間觀測到的峰值 host RSS（MiB） | 1510.4 | 1725.7 | 7497.7 | 5677.5 |
+| 每模式 3 輪，中位數（最小–最大） | 上游 Conda（參考） | 精簡 Python | Rust |
+| --- | --- | --- | --- |
+| 啟動至首推完成（秒） | 24.95（24.15–25.50） | 24.94（24.67–26.80） | CUDA 9.24（8.91–10.22）<br>TensorRT 空 cache 58.96（58.42–59.50）<br>TensorRT 有 cache 16.42（16.03–17.19） |
+| 閒置 host RSS（MiB） | 812.1（808.5–812.4） | 768.0（766.0–768.3） | CUDA 1625.4（1624.9–1625.5）<br>TensorRT 空 cache 7497.4（7487.5–7504.0）<br>TensorRT 有 cache 5677.5（5674.2–5679.6） |
+| 推論峰值 host RSS（MiB） | 1510.4（1493.1–1519.8） | 1468.1（1445.7–1468.6） | CUDA 1725.7（1725.1–1726.8）<br>TensorRT 空 cache 7497.7（7487.5–7504.0）<br>TensorRT 有 cache 5677.5（5674.2–5679.6） |
+| 每輪 GPU 全卡基準（MiB） | 1874／1815／1790（極差 84） | 1781／1781／1781（極差 0） | CUDA 1852／1816／1790（極差 62）<br>TensorRT 空 cache 1851／1826／1790（極差 61）<br>TensorRT 有 cache 1815／2175／1790（極差 385） |
+| 閒置 GPU 全卡（MiB） | 3506（3481–3586） | 3472（3472–3472） | CUDA 4152（4131–4187）<br>TensorRT 空 cache 4857（4829–5214）<br>TensorRT 有 cache 4271（4271–4296） |
+| 推論峰值 GPU 全卡（MiB） | 4590（4565–4627） | 4556（4556–4556） | CUDA 6277（6245–6300）<br>TensorRT 空 cache 4955（4927–5312）<br>TensorRT 有 cache 4369（4369–4394） |
 
-開始前全卡已使用 1,874 MiB，GPU-Util 為 3%。各輪容器啟動前基準介於 1,790–2,175 MiB。下表的全卡採樣包含桌面與其他程序的用量，背景用量也可能在同輪內改變。全卡峰值及其差異無法歸因到個別推論程序。
+上游 Conda 與 Rust 使用原樣本，精簡 Python 於另一時段依相同案例、掛載、FP32、計時與取樣規則量測。原量測 preflight 為 1,874 MiB、GPU-Util 3%。全卡採樣包含其他程序與桌面用量，背景用量可能在輪內變化。精簡基線等待期間連續三次確認 `docker ps` 無 #48 或 Rust spike 量測容器，`nvidia-smi` 無可見 compute 程序，啟動前的量測入口再次檢查。
 
-| 全卡 GPU 指標（MiB） | Python | Rust CUDA | TensorRT 空 cache | TensorRT 有 cache |
-| --- | ---: | ---: | ---: | ---: |
-| 容器啟動前基準，依第 1／2／3 輪排序 | 1874／1815／1790（極差 84） | 1852／1816／1790（極差 62） | 1851／1826／1790（極差 61） | 1815／2175／1790（極差 385） |
-| 閒置全卡，中位數（最小–最大） | 3506（3481–3586） | 4152（4131–4187） | 4857（4829–5214） | 4271（4271–4296） |
-| 推論峰值全卡，中位數（最小–最大） | 4590（4565–4627） | 6277（6245–6300） | 4955（4927–5312） | 4369（4369–4394） |
-
-指令為 `just deploy-quant-runtime`。產物為 `output/i44/gpu-preflight.txt`、`gpu-process-query.csv`、`runtime.json`、各模式日誌及首次 ABI 問題的 `tensorrt11-abi.log`。原始 spike 映像的 TensorRT 11 缺少 ORT 需要的 `libnvinfer.so.10`，修正後 runtime 明確採用 TensorRT 10.16.1.11。
+指令為 `just deploy-quant-runtime` 與 `just deploy-quant-runtime-slim`。產物為 `output/i44/runtime.json`、`runtime-python-slim.json`、`docker-preflight-python-slim.txt`、`gpu-preflight-python-slim.txt`、`gpu-wait-python-slim.log` 與各模式日誌。
 
 ## 重現
 
@@ -82,11 +79,16 @@ ORT 的 session 和 operator、CUDA 與 cuDNN kernels、TensorRT parser/builder/
 just deploy-quant-test
 just deploy-quant-build-rust
 just deploy-quant-image python
+just deploy-quant-image python-slim
 just deploy-quant-image rust
 just deploy-quant-inventory
+bash tools/deploy_quant/inventory.sh python-slim
 just deploy-quant-audit
+bash tools/deploy_quant/audit.sh python-slim
+bash tools/deploy_quant/scan-images.sh python-slim
 just deploy-quant-load
 just deploy-quant-runtime
+just deploy-quant-runtime-slim
 just deploy-quant-report
 ```
 
