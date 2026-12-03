@@ -44,3 +44,9 @@ rust-runtime-test *flags:
 rust-runtime-smoke $model_dir:
     docker build --target smoke-tools -t seggpt-i40-smoke:local rust
     bash rust/runtime-gpu.sh "$model_dir"
+
+rust-memory-baseline samples="3":
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/deploy_quant python3 tools/rust_memory/baseline.py --samples "{{samples}}"
+
+rust-memory-summary:
+    workspace=$(bash {{tools}}/workspace.sh);         PYTHONDONTWRITEBYTECODE=1 python3 tools/rust_memory/summarize.py "$workspace/output/i54/baseline.json"
