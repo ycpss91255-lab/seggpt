@@ -7,6 +7,7 @@ import numpy as np
 import torch_model  # 先初始化 spike 容器的模型相依項目
 from common import CHECKOUT, OUTPUT, cases, load, write_json, write_png
 from export_onnx import Inference, SIDE, export_graph
+from torch_ref import configure_reference_precision
 from seggpt.runtime.services.seggpt_service import (
     _check_class_id,
     _convert_mask_by_class,
@@ -42,6 +43,7 @@ def fixture():
 
 def reference():
     backend = torch_model.backend()
+    configure_reference_precision("fp32")
     entries = cases()
     single = next(case for case in entries if len(case["refs"]) == 1)
     extra = {**single, "id": "sweep-n3", "refs": single["refs"] * 3}
