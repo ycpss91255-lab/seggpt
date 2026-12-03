@@ -1,0 +1,199 @@
+use crate::{api::infer_with, Inference, Input, Mode};
+use ort::{
+    environment::Environment,
+    ep,
+    memory::{AllocationDevice, Allocator, AllocatorType, MemoryInfo, MemoryType},
+    session::Session,
+    value::TensorRef,
+    AsPointer,
+};
+use std::{
+    error::Error,
+    ffi::CStr,
+    path::{Path, PathBuf},
+    ptr,
+    sync::Mutex,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+const SIDE: usize = 448;
+static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+
+fn environment() -> Result<Environment> {
+    let mut shared = ENVIRONMENT.lock().map_err(|_| "無法取得 ORT environment")?;
+    if let Some(environment) = shared.as_ref() {
+        return Ok(environment.clone());
+    }
+    let environment = ort::init().build()?;
+    *shared = Some(environment.clone());
+    Ok(environment)
+}
+
+pub fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
+    let mut cuda = ep::CUDA::default().with_tf32(tf32);
+    // 與 #35 的大型 sweep 使用相同的分配策略及 cuDNN 搜尋設定。
+    if n >= 4 {
+        cuda = cuda
+            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic);
+    }
+    if n == 8 {
+        cuda = cuda
+            .with_conv_max_workspace(false)
+            .with_memory_limit(15 * 1024 * 1024 * 1024);
+    }
+    cuda
+}
+
+/// 使用固定 prompt 數的 ONNX 與 CUDA FP32。只快取目前的模型 session。
+pub struct SegGpt {
+    directory: PathBuf,
+    session: Option<(Mode, usize, Session)>,
+}
+
+impl SegGpt {
+    /// 模型目錄須有對應的 `instance_n{N}.onnx` 或 `semantic_n{N}.onnx`。
+    pub fn new(directory: impl AsRef<Path>) -> Self {
+        Self {
+            directory: directory.as_ref().to_owned(),
+            session: None,
+        }
+    }
+
+    /// 輸入影像為 HWC RGB，輸入遮罩為 CHW 或 HW。每次推論獨立處理 prompt。
+    pub fn infer(
+        &mut self,
+        target: Input<'_>,
+        refs: &[Input<'_>],
+        masks: &[Input<'_>],
+        mode: Mode,
+        class_id: Option<&[&[i64]]>,
+    ) -> Result<Inference> {
+        infer_with(
+            target,
+            refs,
+            masks,
+            mode,
+            class_id,
+            |mode, n, images, masks| self.forward(mode, n, images, masks),
+        )
+    }
+
+    fn session(&mut self, mode: Mode, n: usize) -> Result<&mut Session> {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|(kind, count, _)| *kind == mode && *count == n)
+        {
+            let name = match mode {
+                Mode::Instance => "instance",
+                Mode::Semantic => "semantic",
+            };
+            let path = self.directory.join(format!("{name}_n{n}.onnx"));
+            if !path.is_file() {
+                return Err(format!("找不到 ONNX 模型：{}", path.display()).into());
+            }
+            // 先釋放上一個 session 的 GPU arena，避免切換模型時同時載入兩份權重。
+            self.session = None;
+            let environment = environment()?;
+            let cuda = cuda_provider(false, n);
+            let session = Session::builder(&environment)?
+                .with_config_entry("session.disable_cpu_ep_fallback", "1")
+                .map_err(|error| error.to_string())?
+                .with_execution_providers([cuda.build().error_on_failure()])
+                .map_err(|error| error.to_string())?
+                .commit_from_file(&path)
+                .map_err(|error| format!("{}：{error}", path.display()))?;
+            self.session = Some((mode, n, session));
+        }
+        Ok(&mut self.session.as_mut().expect("已載入模型").2)
+    }
+
+    fn forward(
+        &mut self,
+        mode: Mode,
+        n: usize,
+        images: &[f32],
+        masks: &[f32],
+    ) -> Result<(Vec<f32>, f64)> {
+        let session = self.session(mode, n)?;
+        let shape = [n, 3, 2 * SIDE, SIDE];
+        let images = TensorRef::from_array_view((shape, images))?;
+        let masks = TensorRef::from_array_view((shape, masks))?;
+        let outputs = session.run(ort::inputs!["images" => images, "masks" => masks])?;
+        let (shape, prediction) = outputs
+            .get("pred")
+            .ok_or("ONNX 缺少 pred 輸出")?
+            .try_extract_tensor::<f32>()?;
+        if &shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
+            return Err(format!("ONNX pred 尺寸異常：{shape:?}").into());
+        }
+        let prediction = prediction.to_vec();
+        drop(outputs);
+        Ok((prediction, cuda_arena_peak_mb(session)?))
+    }
+}
+
+fn cuda_arena_peak_mb(session: &Session) -> Result<f64> {
+    let memory = MemoryInfo::new(
+        AllocationDevice::CUDA,
+        0,
+        AllocatorType::Arena,
+        MemoryType::Default,
+    )?;
+    let allocator = Allocator::new(session, memory)?;
+    let api = ort::api();
+    let mut stats = ptr::null_mut();
+    // allocator 仍在作用域內，GetStats 回傳的鍵值表由呼叫者釋放。
+    unsafe {
+        ort::Error::result_from_status((api.AllocatorGetStats)(allocator.ptr(), &mut stats))?;
+        if stats.is_null() {
+            return Err("ORT CUDA allocator 未回傳記憶體統計".into());
+        }
+        let value = (api.GetKeyValue)(stats, c"MaxInUse".as_ptr());
+        let bytes = if value.is_null() {
+            None
+        } else {
+            CStr::from_ptr(value)
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+        };
+        (api.ReleaseKeyValuePairs)(stats);
+        Ok(bytes.ok_or("ORT CUDA allocator 未回傳 MaxInUse")? as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cuda_provider;
+
+    #[test]
+    fn api_cuda_provider_matches_spike_thresholds() {
+        let small = format!("{:?}", cuda_provider(false, 3));
+        assert!(small.contains("\"use_tf32\": \"false\""), "{small}");
+        assert!(!small.contains("arena_extend_strategy"), "{small}");
+        for n in [4, 8, 9] {
+            let options = format!("{:?}", cuda_provider(false, n));
+            assert!(options.contains("kSameAsRequested"), "N={n}: {options}");
+            assert!(options.contains("HEURISTIC"), "N={n}: {options}");
+            assert_eq!(
+                options.contains("cudnn_conv_use_max_workspace"),
+                n == 8,
+                "N={n}: {options}"
+            );
+            assert_eq!(
+                options.contains("gpu_mem_limit"),
+                n == 8,
+                "N={n}: {options}"
+            );
+            if n == 8 {
+                assert!(
+                    options.contains("\"cudnn_conv_use_max_workspace\": \"false\""),
+                    "{options}"
+                );
+                assert!(options.contains("16106127360"), "{options}");
+            }
+        }
+    }
+}

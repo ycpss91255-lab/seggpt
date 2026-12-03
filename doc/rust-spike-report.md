@@ -76,7 +76,7 @@ PyTorch CUDA autocast 僅包住模型 forward，輸出恢復 FP32 後沿用既�
 
 ## 後續與 Jetson 驗收
 
-- [#39 API parity 與 multi-class](https://github.com/ycpss91255-lab/seggpt/issues/39) 補齊多類別、`class_id`、忽略類別及既有輸入輸出行為，以同一組 fixture 比對。
+- [Rust 推論 API 與雙模式驗收](rust-api-parity.md) 記錄 #39 的多類別、`class_id`、忽略類別、固定 N 選圖及 PyTorch FP32 逐案例比對。
 - [#40 Rust image 與 CI](https://github.com/ycpss91255-lab/seggpt/issues/40) 固定 runtime 函式庫組合，建立容器與 CI 驗證，將 engine cache 策略納入部署。
 - **需實機**。Jetson AGX Orin／JetPack 上驗證 aarch64 ORT GPU（CUDA EP、TensorRT EP）與 Rust `load-dynamic`、L4T 容器與驅動相容性，並以 profiling 確認 GPU provider 執行。依 #37 調查選擇相容的 ORT 原始碼建置或套件。[#37 路徑調查](https://github.com/ycpss91255-lab/seggpt/issues/37)、[#41 實機驗證](https://github.com/ycpss91255-lab/seggpt/issues/41)
 - **需實機**。同台 Jetson 跑 PyTorch FP32／TF32、ORT CUDA／TensorRT 的遮罩一致率、GT IoU、端到端延遲及 prompt 數 sweep。逐案例要求對 FP32 ≥ 0.999；歷史 TF32 516 ms 來自不同測試集，供參考。重驗 FP16、混合精度及常數摺疊回歸。[#41 實機驗證](https://github.com/ycpss91255-lab/seggpt/issues/41)、[混合精度實驗](fp16-mixed.md)
