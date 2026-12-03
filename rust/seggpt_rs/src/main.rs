@@ -424,3 +424,22 @@ mod precision_tests {
         assert!(format!("{mixed:?}").contains(r#""trt_fp16_enable": "false""#));
     }
 }
+
+#[cfg(test)]
+mod model_path_tests {
+    use super::{resolve_model_path, Path, Provider};
+
+    #[test]
+    fn selects_explicit_mixed_context_for_prompt_count() {
+        let dir = Path::new("/workspace/contexts");
+        assert_eq!(
+            resolve_model_path(Provider::TensorRtMixed, Some(dir), 2).unwrap(),
+            dir.join("seggpt_n2.onnx")
+        );
+        assert!(resolve_model_path(Provider::TensorRtMixed, None, 1).is_err());
+        assert_eq!(
+            resolve_model_path(Provider::TensorRt, None, 1).unwrap(),
+            Path::new("/ws/output/onnx/seggpt_n1.onnx")
+        );
+    }
+}
