@@ -10,3 +10,20 @@ fn python_palette() {
     assert_eq!(json!(palette(2)), fixture()["palette"]);
     assert_eq!(palette(1), [[255; 3], [0; 3]]);
 }
+
+fn fixture_masks(golden: &Value) -> Vec<Vec<u8>> {
+    let masks: Vec<Vec<Vec<u8>>> = serde_json::from_value(golden["masks"].clone()).unwrap();
+    masks.into_iter().map(|mask| mask.into_iter().flatten().collect()).collect()
+}
+
+fn fixture_ids(golden: &Value) -> Vec<i64> {
+    serde_json::from_value(golden["ids"].clone()).unwrap()
+}
+
+#[test]
+fn python_instance_masks_merge_duplicates_and_ignore_negative_ids() {
+    let golden = fixture();
+    let actual = instance_masks(&fixture_masks(&golden), &fixture_ids(&golden), 2);
+    let expected: Vec<Vec<Vec<u8>>> = serde_json::from_value(golden["instance"].clone()).unwrap();
+    assert_eq!(actual, expected.into_iter().map(|mask| mask.concat()).collect::<Vec<_>>());
+}
