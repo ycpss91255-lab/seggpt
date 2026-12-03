@@ -59,3 +59,9 @@ rust-memory-experiment name *options:
 
 rust-memory-verify name:
     workspace=$(bash {{tools}}/workspace.sh);         checkout="/ws/$(realpath --relative-to="$workspace" .)";         docker run --rm --network none -v "$workspace:/ws"             -e PYTHONDONTWRITEBYTECODE=1 -e SEGGPT_WORKSPACE=/ws             -e "PYTHONPATH=$checkout/tools/onnx_export"             seggpt-rust-spike:local python "$checkout/tools/rust_memory/verify.py" "/ws/output/i54/{{name}}"
+
+rust-memory-prebuild:
+    bash tools/rust_memory/prebuild.sh
+
+rust-memory-image target:
+    docker build --target "{{target}}" -t "seggpt-i54-{{target}}:local" tools/rust_memory/docker
