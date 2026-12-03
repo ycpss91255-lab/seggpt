@@ -16,6 +16,7 @@ api_cargo := 'cargo +1.92.0 test --manifest-path rust/seggpt_rs/Cargo.toml --loc
 
 test: _cache
     {{container}} cargo test --locked
+    {{container}} cargo test --locked --test preproc -- --ignored
     {{container}} bash ../tests/ort-env.sh
 
 test-gpu: _cache
@@ -54,6 +55,7 @@ test-api: _cache
     {{api_cpu}} python tools/i39_golden/golden.py --fixture /ws/.cache/i39-api.json
     cmp "{{workspace}}/.cache/i39-api.json" "{{source_directory()}}/seggpt_rs/tests/fixtures/api.json"
     {{api_cpu}} {{api_cargo}}
+    {{api_cpu}} {{api_cargo}} --test preproc -- --ignored
 
 api-model mode n:
     {{api_cpu}} python tools/i39_golden/golden.py --model {{mode}} --n {{n}}
