@@ -4,11 +4,19 @@ import sys
 
 
 def markdown(rows):
-    lines = ["| 指標 | Python | Rust | 指令 | 產物 |", "| --- | --- | --- | --- | --- |"]
+    fields = [("metric", "指標"), ("python", "Python")]
+    if any("python_slim" in row for row in rows):
+        fields[1] = ("python", "Python 上游 Conda")
+        fields.append(("python_slim", "精簡 Python"))
+    fields.extend([("rust", "Rust"), ("command", "指令"), ("artifact", "產物")])
+    lines = [
+        "| " + " | ".join(label for _, label in fields) + " |",
+        "| " + " | ".join("---" for _ in fields) + " |",
+    ]
     for row in rows:
         cells = [
-            str(row[key]).replace("|", r"\|").replace("\n", "<br>")
-            for key in ("metric", "python", "rust", "command", "artifact")
+            str(row.get(key, "—")).replace("|", r"\|").replace("\n", "<br>")
+            for key, _ in fields
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"

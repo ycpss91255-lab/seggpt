@@ -28,11 +28,12 @@ def audit_result(out, name):
     raw = data(out, f"{name}.json")
     if raw is None:
         return "缺測，見掃描日誌"
-    if name == "pip-audit":
+    if name.endswith("pip-audit"):
         packages = raw["dependencies"]
         records = [item for package in packages for item in package.get("vulns", [])]
         skipped = sorted(package["name"] for package in packages if package.get("skip_reason"))
-        scope = f"{len(packages) - len(skipped)}/{len(packages)} 個 pip 可見套件（含 Conda 環境）"
+        population = "含 Conda 環境" if name == "pip-audit" else "精簡映像推論依賴"
+        scope = f"{len(packages) - len(skipped)}/{len(packages)} 個 pip 可見套件（{population}）"
         excludes = f"。跳過 {len(skipped)} 個（{'、'.join(skipped)}）" if skipped else ""
         return f"{advisory_summary(records)}。{scope}{excludes}。無資料庫快照，結果隨時間變動"
     results = raw.get("vulnerabilities")
@@ -70,9 +71,9 @@ def image_scan_result(raw):
 def summarize(out):
     rows = []
 
-    def row(metric, python, rust, command, artifact):
+    def row(metric, python, rust, command, artifact, *, slim="—"):
         rows.append(dict(metric=metric, python=python, rust=rust, command=command,
-                         artifact=artifact))
+                         artifact=artifact, python_slim=slim))
 
     def image(implementation, baseline):
         raw = data(out, f"{implementation}-image.json")
@@ -80,21 +81,29 @@ def summarize(out):
 
     row("映像大小（基線不對等）", image("python", "上游 PyTorch／Conda"),
         image("rust", "Ubuntu／手選函式庫"), "just deploy-quant-inventory",
-        "{python,rust}-{image.json,layers.jsonl}")
+        "{python,python-slim,rust}-{image.json,layers.jsonl}",
+        slim=image("python-slim", "Python slim／cu128 wheels"))
     pip = read(out, "pip-list.json")
+    slim_pip = read(out, "python-slim-pip-list.json")
     crates = read(out, "cargo-tree.txt")
     tree = "\n".join(line.split(" (", 1)[0] for line in crates.splitlines())
     python_deps = f"{pip_count(pip)} 個 pip 可見套件（含 Conda 工具）" if pip else "缺測"
     rust_deps = f"{crate_count(tree)} 個唯一 normal crate（含本體）" if crates else "缺測"
     row("依賴盤點（不可直接比值，不含系統套件與原生函式庫）", python_deps, rust_deps,
         "just deploy-quant-build-rust && just deploy-quant-inventory",
-        "pip-list.json / cargo-tree.txt / *-native-libraries.txt")
+        "{pip-list,python-slim-pip-list}.json / cargo-tree.txt / *-native-libraries.txt",
+        slim=f"{pip_count(slim_pip)} 個推論依賴（含遞移套件）" if slim_pip else "缺測")
     row("語言層漏洞（涵蓋不同，排除 OS 與原生函式庫）", audit_result(out, "pip-audit"), audit_result(out, "cargo-audit"),
-        "just deploy-quant-audit", "{pip,cargo}-audit.json / audit-date.txt / rustsec-revision.txt")
-    scan = [data(out, f"trivy-{implementation}.json") for implementation in ("python", "rust")]
-    if any(scan):
-        row("Trivy 映像漏洞（限可辨識套件）", *(image_scan_result(raw) for raw in scan),
-            "bash tools/deploy_quant/scan-images.sh", "trivy-{python,rust}.json / trivy-version.txt")
+        "just deploy-quant-audit / bash tools/deploy_quant/audit.sh python-slim",
+        "{pip,cargo,python-slim-pip}-audit.json / *audit-date.txt / rustsec-revision.txt",
+        slim=audit_result(out, "python-slim-pip-audit"))
+    scans = {name: data(out, f"trivy-{name}.json") for name in ("python", "python-slim", "rust")}
+    if any(scans.values()):
+        row("Trivy 映像漏洞（限可辨識套件）",
+            image_scan_result(scans["python"]), image_scan_result(scans["rust"]),
+            "bash tools/deploy_quant/scan-images.sh python python-slim rust",
+            "trivy-{python,python-slim,rust}.json / trivy-*-version.txt",
+            slim=image_scan_result(scans["python-slim"]))
     load = data(out, "model-load.json") or {}
     row("模型載入標記", load.get("torch_weights_only_false_marker", "缺測"),
         load.get("onnx_metadata_marker", "缺測"), "just deploy-quant-load", "model-load.json")
@@ -109,7 +118,7 @@ def summarize(out):
         deps = str(geiger_counts({"packages": packages}))
     row("unsafe", "—", f"crate {own}；依賴 {deps}", "just deploy-quant-audit",
         "project-unsafe.txt / cargo-geiger.json / rust-audit-tools.log")
-    samples = data(out, "runtime.json") or []
+    samples = (data(out, "runtime.json") or []) + (data(out, "runtime-python-slim.json") or [])
 
     def runtime(mode, key, divisor):
         selected = [entry[key] for entry in sorted(samples, key=lambda entry: entry["sample"])
@@ -136,7 +145,9 @@ def summarize(out):
         rust = "\n".join(f"{mode} {runtime(mode, key, divisor)}"
                          for mode in ("cuda", "tensorrt-empty", "tensorrt-cached"))
         row(metric, runtime("python", key, divisor), rust,
-            "just deploy-quant-runtime", "runtime.json / 各模式日誌")
+            "just deploy-quant-runtime / just deploy-quant-runtime-slim",
+            "runtime{,-python-slim}.json / 各模式日誌",
+            slim=runtime("python-slim", key, divisor))
     (out / "rows.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
 
 
