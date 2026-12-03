@@ -7,6 +7,10 @@ mkdir -p "$binaries"
 trt="$binaries"
 case "$implementation" in
     python) ;;
+    python-slim)
+        exec docker build --target python-slim-runtime -t seggpt-i44-python-slim:local \
+            -f tools/deploy_quant/docker/python-slim.Dockerfile .
+        ;;
     rust)
         test -x "$binaries/deploy_quant" || {
             echo '請先執行 just deploy-quant-build-rust' >&2
