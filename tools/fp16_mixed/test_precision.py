@@ -43,3 +43,7 @@ class PrecisionTests(unittest.TestCase):
         ]
         nodes = [SimpleNamespace(name=path, op_type=path.rsplit("/", 1)[1]) for path in paths]
         self.assertEqual(fp16_nodes(nodes, parse_policy("early-mlp-fp16")), set(paths[:2]))
+
+    def test_strong_fp32_selects_no_fp16_operations(self):
+        nodes = [SimpleNamespace(name="/model/decoder_embed/MatMul", op_type="MatMul")]
+        self.assertEqual(fp16_nodes(nodes, parse_policy("strong-fp32")), set())
