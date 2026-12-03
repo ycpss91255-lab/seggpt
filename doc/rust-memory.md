@@ -1,0 +1,47 @@
+# Rust runtime 的記憶體與冷啟動
+
+## 量測方法
+
+沿用 #44 的 `bike-packing-n1`、FP32 及 `IDLE → RUN → INFER → DONE → EXIT` 邊界。每組三輪，取中位數。冷啟動從容器內程序啟動到第一次推論完成，扣除閒置取樣的等待時間。閒置與峰值 RSS 沿用 `statm`，峰值取推論期間觀察到的最大值。RSS 拆解在選定樣本讀取 `smaps`，再讀 `smaps_rollup` 交叉檢查。讀取在不同時間點完成，推論進行時可能出現數值差異，讀取本身也可能改變實際取樣頻率。
+
+匿名頁以 `Anonymous` 計數，包含檔案映射的私有寫入頁。函式庫與模型欄計算其餘駐留頁面。三類之外的頁面保留在「其他」，例如主執行檔、設備與非模型檔案映射。匿名頁的來源無法僅憑 smaps 確定。每個共享函式庫與每輪數值保留在 `output/i54/baseline.json`。
+
+五組使用同一台 RTX 5070 Ti 與 #44 的精簡 Python／Rust 映像。Python＋ORT CUDA 使用既有 spike 映像內獨立的 ORT 1.31.1 環境，停用 TF32，使用與 Rust 相同的 ONNX。TensorRT 使用 #44 映像內的 TRT 10，同一輪先由空 cache 建置，再以新程序讀取產出的 engine。
+
+## 五組基線
+
+容量單位為 MiB，各欄分別取三輪中位數。
+
+| 模式 | 取樣點 | 成功輪數 | RSS | 匿名頁 | 函式庫 | 模型映射 | 其他 | rollup RSS |
+|---|---|---|---|---|---|---|---|---|
+| 精簡 Python | 閒置 | 3 | 767.2 | 434.8 | 260.4 | 0.0 | 76.2 | 771.4 |
+| 精簡 Python | 推論峰值 | 3 | 1458.4 | 1029.5 | 351.6 | 0.0 | 82.2 | 1462.6 |
+| Python＋ORT CUDA | 閒置 | 3 | 1664.2 | 1385.5 | 202.8 | 0.0 | 79.9 | 1668.2 |
+| Python＋ORT CUDA | 推論峰值 | 3 | 1765.5 | 1399.0 | 291.4 | 0.0 | 79.9 | 1770.3 |
+| Rust CUDA | 閒置 | 3 | 1623.4 | 1364.5 | 184.3 | 0.0 | 76.8 | 1625.7 |
+| Rust CUDA | 推論峰值 | 3 | 1723.4 | 1378.1 | 271.7 | 0.0 | 76.8 | 1726.5 |
+| Rust TensorRT（空 cache） | 閒置 | 3 | 7128.2 | 6539.3 | 528.7 | 0.0 | 78.7 | 7123.8 |
+| Rust TensorRT（空 cache） | 推論峰值 | 3 | 7130.4 | 6542.2 | 528.9 | 0.0 | 78.7 | 7126.8 |
+| Rust TensorRT（有 cache） | 閒置 | 3 | 5667.9 | 5176.7 | 415.2 | 0.0 | 78.8 | 5670.7 |
+| Rust TensorRT（有 cache） | 推論峰值 | 3 | 5668.1 | 5176.7 | 415.4 | 0.0 | 78.8 | 5670.9 |
+
+| 模式 | 冷啟動（s） | 首次推論（s） |
+|---|---:|---:|
+| 精簡 Python | 29.17 | 15.959 |
+| Python＋ORT CUDA | 11.97 | 5.560 |
+| Rust CUDA | 10.71 | 5.609 |
+| Rust TensorRT（空 cache） | 67.34 | 0.345 |
+| Rust TensorRT（有 cache） | 19.35 | 0.293 |
+
+**事實**。Rust CUDA 閒置較精簡 Python 高 856.2 MiB，匿名頁多 929.7 MiB，函式庫映射少 76.1 MiB。Python 換成 ORT CUDA 後，閒置 RSS 比 Rust CUDA 再高 40.8 MiB。兩個 ORT CUDA 路徑的閒置匿名頁差 21.0 MiB，CUDA 函式庫主要為 `libcublasLt.so.13` 與 `libcudnn_graph.so.9`。TensorRT 空 cache 的 `libnvinfer.so.10` 約 272.0 MiB，另有約 75.6 MiB 的 sm120 builder resource 映射。有 cache 時匿名頁仍有 5,176.7 MiB。
+
+**推論**。PyTorch 與 Rust CUDA 的主要差距落在 ORT CUDA 路徑共有的匿名頁。這組資料可以縮小到 runtime 路徑，匿名頁中實際有多少權重、工作緩衝區或 allocator 未歸還頁面，需要逐項實驗判定。
+
+## 方法查證
+
+以下來源由 agy 查找。實驗結果另依逐輪 RSS、36 案例一致率與延遲記錄。
+
+- ORT 的 `SaveInitializedTensors`、session 初始化及 graph initializer 清除是判讀 host 副本的起點。分開測試 `session.use_device_allocator_for_initializers=1` 和 `session.disable_prepacking=1`，分別改變 initializer 分配與權重預打包行為。 [Session 選項](https://github.com/microsoft/onnxruntime/blob/main/include/onnxruntime/core/session/onnxruntime_session_options_config_keys.h) [初始化原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/framework/session_state_utils.cc) [Graph 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/graph/graph.cc)
+- 將 N=1 與 N=2 模型權重移至分頁對齊的 external data。分開比較外部權重預設載入，以及附加 `session.use_external_initializer_file_buffers_directly=1` 的載入。以 smaps 驗證持續駐留的模型映射。 [ORT tensor 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/framework/tensorprotoutils.cc) [ORT 外部資料問題 #21524](https://github.com/microsoft/onnxruntime/issues/21524)
+- 分別測試停用 CPU arena、停用 memory pattern、session 載入後執行 `malloc_trim(0)` 和替代 allocator。這些方法分別改變 ORT 分配策略與程序 allocator 歸還頁面的行為。 [ORT 記憶體文件](https://onnxruntime.ai/docs/performance/tune-performance/memory.html) [BFC arena 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/framework/bfc_arena.cc) [ORT RSS 討論 #25325](https://github.com/microsoft/onnxruntime/issues/25325)
+- TensorRT 比較傳統 engine cache 與外部參照模式的 EPContext。後者讓執行期直接讀取 context ONNX 與引擎，實際保留的 provider 與 builder 資源以執行期映射及裁剪後能否載入驗證。標準 EP 仍連結完整版 TensorRT 的可能限制，需用映像中的動態依賴確認。 [TensorRT EP 文件](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html) [EPContext 設計](https://onnxruntime.ai/docs/execution-providers/EP-Context-Design.html) [ORT TensorRT EP 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/providers/tensorrt/tensorrt_execution_provider.cc) [Lean runtime 討論 #23082](https://github.com/microsoft/onnxruntime/issues/23082) [NVIDIA 版本相容文件](https://docs.nvidia.com/deeplearning/tensorrt/latest/deployment-guide/version-compatibility.html)
