@@ -6,13 +6,7 @@ from pathlib import Path
 import re
 
 
-def layer_precision(layer):
-    if isinstance(layer, str):
-        return "unknown"
-    descriptor = " ".join(str(layer.get(key, "")) for key in
-                          ("Name", "LayerType", "ParameterType"))
-    if re.search(r"ForeignNode|Myelin|kgen|fused_kernels", descriptor, re.I):
-        return "fused"
+def tensor_precisions(layer):
     kinds = set()
     for tensor in (*layer.get("Inputs", []), *layer.get("Outputs", [])):
         value = tensor.get("Format/Datatype", "")
@@ -20,6 +14,17 @@ def layer_precision(layer):
             kinds.add("fp16")
         if re.search(r"\b(?:float|fp32|float32)\b", value, re.I):
             kinds.add("fp32")
+    return kinds
+
+
+def layer_precision(layer):
+    if isinstance(layer, str):
+        return "unknown"
+    descriptor = " ".join(str(layer.get(key, "")) for key in
+                          ("Name", "LayerType", "ParameterType"))
+    if re.search(r"ForeignNode|Myelin|kgen|fused_kernels", descriptor, re.I):
+        return "fused"
+    kinds = tensor_precisions(layer)
     if len(kinds) == 2:
         return "mixed"
     return next(iter(kinds), "unknown")

@@ -52,3 +52,7 @@ summary +configs:
 
 diagnose:
     {{container}} {{image}} python {{tools}}/diagnose.py {{out}}/strong-fp32 {{out}}/early-mlp-fp16
+
+
+audit +configs:
+    {{container}} {{image}} bash -ec 'for config in "$@"; do for n in 1 2; do python "$0/audit_layers.py" "/ws/output/fp16-mixed/$config" "$n"; done; done' {{tools}} "$@"
