@@ -6,28 +6,30 @@ from pathlib import Path
 from uuid import uuid4
 
 
-def providers_for(context, n, output=None):
+def providers_for(context, n, output=None, *, model_prefix="seggpt"):
+    stem = f"{model_prefix}_n{n}"
     return [
         ("TensorrtExecutionProvider", {
             "trt_engine_cache_enable": "True",
             "trt_engine_cache_path": "engines",
-            "trt_engine_cache_prefix": f"seggpt_n{n}",
+            "trt_engine_cache_prefix": stem,
             "trt_dump_ep_context_model": "True",
-            "trt_ep_context_file_path": str(output or context / f"seggpt_n{n}.onnx"),
+            "trt_ep_context_file_path": str(output or context / f"{stem}.onnx"),
             "trt_ep_context_embed_mode": "0",
         }),
         ("CUDAExecutionProvider", {"use_tf32": "0"}),
     ]
 
 
-def export_context(models, context, n, session_factory, options):
-    filename = f"seggpt_n{n}.onnx"
-    actual = context / filename
-    pending = context / f".seggpt_n{n}.{uuid4().hex}.onnx"
+def export_context(models, context, n, session_factory, options, *, model_prefix="seggpt"):
+    stem = f"{model_prefix}_n{n}"
+    suffix = "" if model_prefix == "seggpt" else "_ctx"
+    actual = context / f"{stem}{suffix}.onnx"
+    pending = context / f".{stem}.{uuid4().hex}.onnx"
     try:
         session = session_factory(
-            str(models / filename), sess_options=options,
-            providers=providers_for(context, n, output=pending),
+            str(models / f"{stem}.onnx"), sess_options=options,
+            providers=providers_for(context, n, output=pending, model_prefix=model_prefix),
         )
         if session.get_providers()[0] != "TensorrtExecutionProvider":
             raise RuntimeError(f"TensorRT EP 初始化失敗：{session.get_providers()}")
@@ -45,6 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("models", type=Path)
     parser.add_argument("context", type=Path)
+    parser.add_argument("--model-prefix", choices=("seggpt", "instance", "semantic"), default="seggpt")
     args = parser.parse_args()
     models = args.models.resolve()
     context = args.context.resolve()
@@ -55,7 +58,9 @@ def main():
     for n in (1, 2):
         options = ort.SessionOptions()
         options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-        actual = export_context(models, context, n, ort.InferenceSession, options)
+        actual = export_context(
+            models, context, n, ort.InferenceSession, options, model_prefix=args.model_prefix,
+        )
         print(f"已產生 {actual}", flush=True)
 
 

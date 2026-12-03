@@ -35,3 +35,25 @@ class PrebuildTest(unittest.TestCase):
 
             export_context(context / "models", context, 1, create_session, None)
             self.assertEqual(actual.read_text(), "新結果")
+
+    def test_official_context_uses_api_model_name(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from prebuild import export_context
+
+        with TemporaryDirectory() as folder:
+            context = Path(folder)
+            models = context / "models"
+
+            def create_session(model, *, sess_options, providers):
+                self.assertEqual(Path(model), models / "instance_n2.onnx")
+                trt = providers[0][1]
+                self.assertEqual(trt["trt_engine_cache_prefix"], "instance_n2")
+                Path(trt["trt_ep_context_file_path"]).write_text("context")
+                return Mock(get_providers=Mock(return_value=["TensorrtExecutionProvider"]))
+
+            try:
+                actual = export_context(models, context, 2, create_session, None, model_prefix="instance")
+            except TypeError as error:
+                self.fail(f"預建工具應接受正式 API 模型名稱：{error}")
+            self.assertEqual(actual, context / "instance_n2_ctx.onnx")
