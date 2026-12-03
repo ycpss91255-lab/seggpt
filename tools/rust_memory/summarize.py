@@ -63,10 +63,71 @@ def table(modes):
     return "\n".join(lines) + "\n"
 
 
+def experiment_row(rss, acceptance):
+    cases = acceptance.get("cases", {})
+    latency = defaultdict(list)
+    for case in cases.values():
+        if "median_ms" in case:
+            latency[case["n"]].append(case["median_ms"])
+    return {
+        "idle_mib": rss["idle_rss_bytes"] / 2**20 if "idle_rss_bytes" in rss else None,
+        "peak_mib": rss["inference_peak_rss_bytes"] / 2**20 if "inference_peak_rss_bytes" in rss else None,
+        "first_inference_seconds": rss.get("first_inference_seconds"),
+        "errors": rss["errors"],
+        "passed": acceptance.get("passed"),
+        "total": acceptance.get("total"),
+        "minimum_agreement": min((case["agreement"] for case in cases.values() if "agreement" in case), default=None),
+        "missing_cases": [name for name, case in cases.items() if "error" in case],
+        "latency_ms": {
+            n: {key: median(v[key] for v in rows) for key in rows[0]}
+            for n, rows in sorted(latency.items())
+        },
+    }
+
+
+def experiments(folder):
+    rows = {}
+    for rss_path in sorted(folder.glob("*/rss.json")):
+        name = rss_path.parent.name
+        parity = rss_path.with_name("agreement.json")
+        acceptance = json.loads(parity.read_text()) if parity.is_file() else {}
+        stats = summarize(json.loads(rss_path.read_text()))
+        rows[name] = experiment_row(stats[name], acceptance)
+    return rows
+
+
+def experiment_table(rows):
+    header = "| 設定 | 閒置 MiB | 峰值 MiB | 冷啟動 s | 一致率達標 | 最差一致率 | N=1 純推論／端到端 ms | N=2 純推論／端到端 ms |"
+    lines = [header, "|" + "---|" * 8]
+
+    def fmt(value, digits):
+        return "—" if value is None else f"{value:.{digits}f}"
+
+    for name, row in rows.items():
+        parity = "—" if row["total"] is None else f'{row["passed"]}/{row["total"]}'
+        cells = [
+            name, fmt(row["idle_mib"], 1), fmt(row["peak_mib"], 1),
+            fmt(row["first_inference_seconds"], 2), parity, fmt(row["minimum_agreement"], 8),
+        ]
+        for n in (1, 2):
+            values = row["latency_ms"].get(n)
+            cells.append("—" if values is None else f'{values["session_ms"]:.2f}／{values["end_to_end_ms"]:.2f}')
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
+    parser.add_argument("--experiments", action="store_true")
     args = parser.parse_args()
-    modes = summarize(json.loads(args.input.read_text()))
-    args.input.with_name("baseline-summary.json").write_text(json.dumps(modes, indent=2) + "\n")
-    args.input.with_name("baseline-summary.md").write_text(table(modes))
+    if args.experiments:
+        modes = experiments(args.input)
+        stem = args.input / "experiment-summary"
+        markdown = experiment_table(modes)
+    else:
+        modes = summarize(json.loads(args.input.read_text()))
+        stem = args.input.with_name("baseline-summary")
+        markdown = table(modes)
+    stem.with_suffix(".json").write_text(json.dumps(modes, indent=2) + "\n")
+    stem.with_suffix(".md").write_text(markdown)
