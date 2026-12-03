@@ -18,7 +18,7 @@ def main():
         "baseline", "trim", "no-cpu-arena", "no-memory-pattern",
         "device-initializers", "no-prepacking", "external-direct",
     ))
-    parser.add_argument("--ep", default="cuda", choices=("cuda", "tensorrt"))
+    parser.add_argument("--ep", default="cuda", choices=("cuda", "tensorrt", "tensorrt-only"))
     parser.add_argument("--model-dir", default="/ws/output/onnx")
     parser.add_argument("--engine-cache")
     parser.add_argument("--image", default="seggpt-i44-rust:local")
