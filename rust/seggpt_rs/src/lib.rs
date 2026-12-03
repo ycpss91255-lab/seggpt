@@ -147,3 +147,6 @@ pub fn postprocess(
     }
     mask
 }
+
+#[cfg(test)]
+mod api_tests;
