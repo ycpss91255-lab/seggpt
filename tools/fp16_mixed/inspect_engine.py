@@ -22,7 +22,7 @@ def layer_precision(layer):
         return "unknown"
     descriptor = " ".join(str(layer.get(key, "")) for key in
                           ("Name", "LayerType", "ParameterType"))
-    if re.search(r"ForeignNode|Myelin|kgen|fused_kernels", descriptor, re.I):
+    if re.search(r"ForeignNode|Myelin|kgen|fused_kernels|\bfusion\b", descriptor, re.I):
         return "fused"
     kinds = tensor_precisions(layer)
     if len(kinds) == 2:
