@@ -74,6 +74,32 @@ seggpt/
     └── README.{zh-TW,zh-CN,ja}.md
 ```
 
+## Linux x86-64 Rust 執行映像
+
+用 Docker 建置執行映像，並在獨立的容器內跑 CPU 測試。測試使用 repo 內的 golden fixture，執行時停用網路。建置映像需要網路。
+
+```bash
+just rust-runtime-image --no-cache
+just rust-runtime-test --no-cache
+```
+
+在 WSL2 執行 GPU 冒煙測試前，將 `instance_n2.onnx` 放在 `SEGGPT_WORKSPACE` 內的模型目錄。可使用既有產物，或將權重放到工作區的 `model/seggpt_vit_large.pth`，再用以下指令匯出。
+
+```bash
+# SEGGPT_WORKSPACE must contain this checkout.
+export SEGGPT_WORKSPACE=/path/to/workspace
+just --justfile tools/spike/justfile onnx-build-image
+just --justfile rust/justfile api-model instance 2
+```
+
+將模型目錄傳給冒煙測試。測試會在執行期掛載 ONNX、確認 GPU 空閒，並比對 hmbb 預期遮罩。通過門檻為 mIoU > 0.9。
+
+```bash
+just rust-runtime-smoke "$SEGGPT_WORKSPACE/output/i39/models"
+```
+
+結果見 [Rust 執行映像量測](rust-runtime.md)。
+
 ## 測試
 
 詳細測試清單見 [TEST.md](test/TEST.md)。
