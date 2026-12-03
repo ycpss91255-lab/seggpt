@@ -21,10 +21,20 @@ def process_start(pid):
     return time.monotonic() - (time.clock_gettime(time.CLOCK_BOOTTIME) - boot_seconds)
 
 
-def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=None):
+def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=None, snapshot_rss=None):
     start = time.monotonic()
     deadline = start + timeout
     peak = 0
+    breakdown = {}
+
+    def update_peak(pid):
+        nonlocal peak
+        current = rss_bytes(pid)
+        if current > peak:
+            peak = current
+            if snapshot_rss:
+                breakdown["inference_peak_smaps"] = snapshot_rss(pid)
+
     buffer = b""
     phase = "IDLE"
     gpu_peak = None
@@ -38,7 +48,7 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
                     if remaining <= 0:
                         raise TimeoutError(f"等待 {phase} 逾時")
                     if phase == "DONE":
-                        peak = max(peak, rss_bytes(pid))
+                        update_peak(pid)
                         if sample_gpu and time.monotonic() >= next_gpu_sample:
                             value = sample_gpu()
                             if value is not None:
@@ -60,6 +70,8 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
                             pid = resolve_pid() if resolve_pid else child.pid
                             launched = process_start(pid) if resolve_pid else start
                             idle = rss_bytes(pid)
+                            if snapshot_rss:
+                                breakdown["idle_smaps"] = snapshot_rss(pid)
                             gpu_idle = sample_gpu() if sample_gpu else None
                             idle_pause = time.monotonic() - now
                             child.stdin.write(b"RUN\n")
@@ -70,7 +82,7 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
                             phase = "DONE"
                         else:
                             finished = now
-                            peak = max(peak, rss_bytes(pid))
+                            update_peak(pid)
                             if sample_gpu:
                                 value = sample_gpu()
                                 if value is not None:
@@ -93,6 +105,7 @@ def measure(command, timeout=900, *, resolve_pid=None, sample_gpu=None, stderr=N
         "idle_gpu_mib": gpu_idle,
         "inference_peak_gpu_mib": gpu_peak,
         "inference_peak_rss_bytes": peak,
+        **breakdown,
     }
 
 

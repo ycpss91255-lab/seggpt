@@ -27,6 +27,22 @@ time.sleep(0.3)
         self.assertGreater(result["inference_peak_rss_bytes"], 0)
 
 
+    def test_rss_breakdown_tracks_selected_samples(self):
+        worker = """
+print('IDLE', flush=True)
+assert input() == 'RUN'
+print('INFER', flush=True)
+print('DONE', flush=True)
+assert input() == 'EXIT'
+"""
+        def snapshot(pid):
+            return {"pid": pid}
+
+        result = measure([sys.executable, "-c", worker], timeout=3, snapshot_rss=snapshot)
+        self.assertGreater(result["idle_smaps"]["pid"], 0)
+        self.assertEqual(result["idle_smaps"], result["inference_peak_smaps"])
+
+
     def test_cold_start_uses_worker_pid_when_launcher_waits(self):
         worker = """
 import os
