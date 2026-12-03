@@ -3,6 +3,29 @@ set -euo pipefail
 workspace=$(bash tools/deploy_quant/workspace.sh)
 out="$workspace/output/i44"
 mkdir -p "$out"
+if [[ ${1:-} == python-slim ]]; then
+    image=seggpt-i44-python-slim:local
+    docker image inspect "$image" > "$out/python-slim-image.json"
+    docker history --no-trunc --format '{{json .}}' "$image" > "$out/python-slim-layers.jsonl"
+    docker image ls "$image" > "$out/python-slim-image-list.txt"
+    # 最終映像不安裝 pip，直接讀取 pip 安裝留下的 distribution metadata。
+    docker run --rm --entrypoint python "$image" -c '
+import importlib.metadata
+import json
+packages = sorted(
+    ({"name": d.metadata["Name"], "version": d.version} for d in importlib.metadata.distributions()),
+    key=lambda package: package["name"].lower(),
+)
+assert not {"conda", "pip", "setuptools", "wheel", "torchaudio"} & {
+    package["name"].lower() for package in packages
+}
+print(json.dumps(packages, indent=2))
+' > "$out/python-slim-pip-list.json"
+    docker run --rm --entrypoint python "$image" -c \
+        'import torch; print(torch.__version__, torch.version.cuda, torch.backends.cudnn.version())' \
+        > "$out/python-slim-native-versions.txt"
+    exit
+fi
 for implementation in python rust; do
     image="seggpt-i44-$implementation:local"
     docker image inspect "$image" > "$out/$implementation-image.json"

@@ -10,9 +10,12 @@ docker build -f tools/deploy_quant/docker/Trivy.Dockerfile \
 scanner=(docker run --rm -v "$workspace:/ws" seggpt-i44-trivy:local
          --cache-dir /ws/.cache/i44-trivy)
 "${scanner[@]}" image --download-db-only
-"${scanner[@]}" --version > "$out/trivy-version.txt"
-date -u +%FT%TZ > "$out/trivy-date.txt"
-for implementation in python rust; do
+if [[ $# == 0 ]]; then
+    set -- python rust
+fi
+for implementation in "$@"; do
+    "${scanner[@]}" --version > "$out/trivy-$implementation-version.txt"
+    date -u +%FT%TZ > "$out/trivy-$implementation-date.txt"
     image="seggpt-i44-$implementation:local"
     docker image inspect --format '{{.Id}}' "$image" > "$out/trivy-$implementation-image.txt"
     docker image save -o "$cache/$implementation.tar" "$image"
