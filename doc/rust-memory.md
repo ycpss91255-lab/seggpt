@@ -67,9 +67,11 @@
 
 **推論**。能被 `malloc_trim(0)` 回收的絕大多數差額對應 allocator 已釋放但仍駐留的頁面。外部權重也能降低初始化後的匿名駐留頁，兩個取樣點沒有觀察到常駐的模型檔映射。這兩個時點的結果無法量到載入過程曾映射的頁面，也無法在來源相同的匿名頁中識別每一個配置。
 
-N=2 初測的端到端中位數由 259.75 升至 265.41 ms。之後取六個 N=2 案例，交替執行 baseline／trim 三對，端到端中位數依序為 252.69／252.71、252.91／251.84、253.17／253.26 ms，三對中位數為 252.91／252.71 ms。純推論為 238.93／238.89 ms。Linux glibc 的 Rust CLI 與 `SegGpt` API 因此於 session 載入後預設回收暫存頁。用 `SEGGPT_MEMORY_EXPERIMENT=baseline` 可重現原始 allocator 行為。重測產物位於 `output/i54/retest-n2/`。
+N=2 初測的端到端中位數由 259.75 升至 265.41 ms。之後取六個 N=2 案例，交替執行 baseline／trim 三對，端到端中位數依序為 252.69／252.71、252.91／251.84、253.17／253.26 ms，三對中位數為 252.91／252.71 ms。純推論為 238.93／238.89 ms。Linux glibc 的 Rust CLI 與 `SegGpt` API 因此於 session 載入後預設回收暫存頁。用 `SEGGPT_MEMORY_EXPERIMENT=baseline` 可重現原始 allocator 行為。重測產物位於 `output/i54/retest-n2/`。 [CUDA N=2 交替重測腳本](../tools/rust_memory/retest-n2.sh)
 
 jemalloc 對照保留 `libjemalloc.so.2` 的映射，峰值降至 1,094.2 MiB，冷啟動升至 11.66 s。CUDA-only 對照移除可見的 TensorRT EP 與 TRT 函式庫後，閒置／峰值為 1,627.8／1,715.5 MiB。此組驗證 CUDA 路徑可不提供 TRT，映像大小則使用下節實體排除檔案的重建版本。
+
+另外用隔離的 `seggpt-i54-strace:local` 追蹤 N=1 載入，外部權重預設及 `external-direct` 各有 51 次成功的 `mmap`，皆對應 `seggpt_n1.onnx.data`。例如一筆以 `MAP_PRIVATE` 映射 802,816 bytes，offset 為 `0x57d000`。閒置快照和載入期間的 syscall 對應不同時間點。原始證據在 `output/i54/external-trace-*.log`。 [追蹤腳本](../tools/rust_memory/external-trace.sh) [診斷 Dockerfile](../tools/rust_memory/docker/Strace.Dockerfile)
 
 ## TensorRT 預建與執行期裁剪
 
@@ -91,9 +93,11 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 
 **推論**。傳統 cache 命中後的 RSS 大幅高於 context，符合執行期仍處理原始 ONNX 的差異。只註冊 TensorRT 且保留 CUDA EP 檔案能正常推論，顯示 CUDA 共享庫依賴與是否在 session 註冊 CUDA fallback 是兩個獨立條件。
 
+六個 N=2 案例另在同一個無 builder 資源映像，以交替順序比較傳統 cache 和 EPContext。三對端到端中位數為 218.55／235.36、219.19／231.33、221.96／236.99 ms，三對中位數為 219.19／235.36 ms（+16.17 ms）。純推論為 204.51／205.74 ms（+1.23 ms）。按每次推論扣除 `session.run` 再彙整，session 外的中位數為 13.95／27.25 ms。這組預建配置仍有 N=2 端到端延遲取捨，額外時間主要落在準備、資料取出及後處理共用的計時區間。原始資料在 `output/i54/retest-trt-n2/`。 [TensorRT N=2 交替重測腳本](../tools/rust_memory/retest-trt-n2.sh)
+
 ## #53 與 #44 映像差額
 
-從 PR #53 的 head `461a4fa450a149f39cfd9c27eef26f484c9fd088` 讀取 Dockerfile。用 `docker image inspect` 量本機占用、`docker history` 查新增圖層，再從未啟動的暫存容器列出 `/opt` 的檔案與實際位元組。原始清單在 `output/i54/pr53-*` 與 `output/i54/i44-rust-*`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
+從 PR #53 的 head `461a4fa450a149f39cfd9c27eef26f484c9fd088` 讀取 Dockerfile。用 `docker image inspect` 量本機占用、`docker history` 查新增圖層，再從未啟動的暫存容器列出 `/opt` 的檔案與實際位元組。原始清單在 `output/i54/pr53-*` 與 `output/i54/i44-rust-*`。 [映像盤點腳本](../tools/rust_memory/image-inventory.sh) [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
 
 | 項目（十進位 GB） | #44 Rust | #53 Rust | #53 − #44 |
 |---|---:|---:|---:|
@@ -119,4 +123,4 @@ N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，�
 | `seggpt-i54-pr53-linux:local` | 8.715 | Linux 八個 | 0.938383046 | CUDA 36/36 |
 | `seggpt-i54-pr53-prebuilt:local` | 5.113 | 0 個 | 0.938383046 | CUDA 36/36，TensorRT EPContext 36/36 |
 
-候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。36 案例使用映像的發布 `seggpt_rs` 並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。
+候選映像發布 CLI 的逐案最差像素一致率均為 0.99999756。hmbb 冒煙使用 #53 的 `seggpt-infer`、已匯出的 API 模型和 repo 預期遮罩。36 案例使用映像的發布 `seggpt_rs` 並逐案對同一份 PyTorch FP32。掛載 WSL 驅動後，兩個候選的 CUDA／TensorRT provider 的 `ldd` 相依都能解析；預建候選的 TRT 目錄只含 `libnvinfer.so.10`、`libnvinfer_plugin.so.10` 和 `libnvonnxparser.so.10`。完整紀錄在 `output/i54/pr53-linux/`、`output/i54/pr53-prebuilt/` 與 `output/i54/pr53-prebuilt-trt/`。 [候選映像 Dockerfile](../tools/rust_memory/docker/Pr53.Dockerfile) [映像驗收腳本](../tools/rust_memory/check-pr53-images.sh)
