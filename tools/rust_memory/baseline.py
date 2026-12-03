@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--case", default="bike-packing-n1")
+    parser.add_argument("--resume", action="store_true", help="保留已完成的輪次")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples 必須大於零")
@@ -38,12 +39,20 @@ def main():
     checkout = f"/ws/{CHECKOUT.relative_to(workspace)}"
     # 每個樣本從獨立的空 cache 開始，保留 engine 以便重測。
     cache_root = workspace / ".cache/i54"
-    cache_root.mkdir(exist_ok=True)
+    cache_root.mkdir(parents=True, exist_ok=True)
 
     cache_run = Path(mkdtemp(prefix="baseline-", dir=cache_root))
     (out / "engine-cache.txt").write_text(str(cache_run) + "\n")
-    results = []
+    result_path = out / "baseline.json"
+    results = json.loads(result_path.read_text()) if args.resume else []
+    completed = {
+        sample for sample in range(args.samples)
+        if sum(entry["sample"] == sample and "error" not in entry for entry in results) == 5
+    }
     for sample in range(args.samples):
+        if sample in completed:
+            continue
+        results = [entry for entry in results if entry["sample"] != sample]
         cache = cache_run / str(sample)
         container_cache = f"/ws/{cache.relative_to(workspace)}"
         rust = "seggpt-i44-rust:local"
@@ -69,7 +78,7 @@ def main():
             else:
                 result = run(out, workspace, mode, sample, command, snapshot_rss=read_snapshot)
             results.append({"mode": mode, "sample": sample, **result})
-            (out / "baseline.json").write_text(json.dumps(results, indent=2) + "\n")
+            result_path.write_text(json.dumps(results, indent=2) + "\n")
     if any("error" in result for result in results):
         raise SystemExit("部分基線量測失敗，請讀 baseline.json 與各模式日誌")
 
