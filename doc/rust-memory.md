@@ -45,3 +45,22 @@
 - 將 N=1 與 N=2 模型權重移至分頁對齊的 external data。分開比較外部權重預設載入，以及附加 `session.use_external_initializer_file_buffers_directly=1` 的載入。以 smaps 驗證持續駐留的模型映射。 [ORT tensor 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/framework/tensorprotoutils.cc) [ORT 外部資料問題 #21524](https://github.com/microsoft/onnxruntime/issues/21524)
 - 分別測試停用 CPU arena、停用 memory pattern、session 載入後執行 `malloc_trim(0)` 和替代 allocator。這些方法分別改變 ORT 分配策略與程序 allocator 歸還頁面的行為。 [ORT 記憶體文件](https://onnxruntime.ai/docs/performance/tune-performance/memory.html) [BFC arena 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/framework/bfc_arena.cc) [ORT RSS 討論 #25325](https://github.com/microsoft/onnxruntime/issues/25325)
 - TensorRT 比較傳統 engine cache 與外部參照模式的 EPContext。後者讓執行期直接讀取 context ONNX 與引擎，實際保留的 provider 與 builder 資源以執行期映射及裁剪後能否載入驗證。標準 EP 仍連結完整版 TensorRT 的可能限制，需用映像中的動態依賴確認。 [TensorRT EP 文件](https://onnxruntime.ai/docs/execution-providers/TensorRT-ExecutionProvider.html) [EPContext 設計](https://onnxruntime.ai/docs/execution-providers/EP-Context-Design.html) [ORT TensorRT EP 原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/providers/tensorrt/tensorrt_execution_provider.cc) [Lean runtime 討論 #23082](https://github.com/microsoft/onnxruntime/issues/23082) [NVIDIA 版本相容文件](https://docs.nvidia.com/deeplearning/tensorrt/latest/deployment-guide/version-compatibility.html)
+
+## CUDA 設定實驗
+
+每組 RSS 與冷啟動均為三輪中位數。每案先暖機三次，再量十次。表內純推論與端到端延遲的統計先取逐案中位數，再以 N=1 或 N=2 分組取中位數。一致率使用各案對 PyTorch FP32 的像素一致率，門檻為 0.999。每次實驗的原始 RSS、逐案結果與延遲已保留在 `output/i54/<設定>/`。
+
+| 設定 | 閒置 MiB | 峰值 MiB | 冷啟動 s | 一致率達標 | 最差一致率 | N=1 純推論／端到端 ms | N=2 純推論／端到端 ms |
+|---|---|---|---|---|---|---|---|
+| cuda-baseline | 1623.4 | 1710.4 | 10.02 | 36/36 | 0.99999756 | 122.51／131.71 | 245.11／259.75 |
+| cuda-device-initializers | 1623.3 | 1710.1 | 10.79 | 36/36 | 0.99999756 | 126.96／136.41 | 258.01／272.87 |
+| cuda-external-direct | 540.2 | 1143.8 | 8.03 | 36/36 | 0.99999756 | 120.50／129.63 | 243.01／256.92 |
+| cuda-external-mmap | 539.7 | 1144.0 | 8.90 | 36/36 | 0.99999756 | 120.72／130.08 | 242.20／257.53 |
+| cuda-no-cpu-arena | 1622.6 | 1709.8 | 9.70 | 36/36 | 0.99999756 | 125.85／134.97 | 233.80／248.05 |
+| cuda-no-memory-pattern | 1622.8 | 1709.3 | 9.41 | 36/36 | 0.99999756 | 116.89／125.81 | 233.44／247.85 |
+| cuda-no-prepacking | 1623.8 | 1710.3 | 9.81 | 36/36 | 0.99999756 | 127.08／136.60 | 255.39／271.03 |
+| cuda-trim | 512.6 | 1196.9 | 9.94 | 36/36 | 0.99999756 | 122.09／131.11 | 250.58／265.41 |
+
+**事實**。關閉 CPU arena、memory pattern 或 prepacking，及改用裝置 allocator 存放 initializer，閒置 RSS 的最大降幅只有 0.8 MiB。呼叫 `malloc_trim(0)` 後，閒置匿名頁由 1,364.5 降至 252.8 MiB，減少 1,111.7 MiB。外部權重方案的閒置 RSS 約 540 MiB，推論峰值約 1,144 MiB。已選定的閒置及峰值樣本中，模型映射駐留頁均為 0 MiB。
+
+**推論**。能被 `malloc_trim(0)` 回收的絕大多數差額對應 allocator 已釋放但仍駐留的頁面。外部權重也能降低初始化後的匿名駐留頁，兩個取樣點沒有觀察到常駐的模型檔映射。這兩個時點的結果無法量到載入過程曾映射的頁面，也無法在來源相同的匿名頁中識別每一個配置。
