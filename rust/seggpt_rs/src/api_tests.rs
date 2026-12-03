@@ -75,3 +75,10 @@ fn validates_input_shape_dtype_range_and_resolution() {
     assert!(mask_channels(Input { data: Pixels::F32(&[-0.1, 0.0]), ..mask }, (2, 1)).is_err());
     assert_eq!(to_bytes(Pixels::F32(&[0.001, 0.5, 1.0])).as_ref(), [0, 127, 255]);
 }
+
+#[test]
+fn rejects_unpaired_or_empty_prompts() {
+    let rgb = Input { shape: &[1, 1, 3], data: Pixels::U8(&[0; 3]) };
+    assert!(validate_prompts(&[rgb], &[]).unwrap_err().contains("length mismatch"));
+    assert!(validate_prompts(&[], &[]).is_err());
+}
