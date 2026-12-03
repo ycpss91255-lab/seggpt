@@ -6,7 +6,9 @@ fn one_prompt_count_limits_sweep_cases() {
     let fixture = env::temp_dir().join(format!("seggpt-select-n-{}", std::process::id()));
     fs::create_dir_all(&fixture).unwrap();
     RgbImage::new(16, 16).save(fixture.join("rgb.png")).unwrap();
-    GrayImage::new(16, 16).save(fixture.join("mask.png")).unwrap();
+    GrayImage::new(16, 16)
+        .save(fixture.join("mask.png"))
+        .unwrap();
     fs::write(
         fixture.join("cases.json"),
         r#"[{"id":"example","target":"rgb.png","refs":[{"image":"rgb.png","mask":"mask.png"}]}]"#,

@@ -21,9 +21,13 @@ def check(assets, output):
         with Image.open(output / "mask.png") as mask:
             if mask.format != "PNG" or mask.mode != "L":
                 raise SystemExit("預期輸出為單通道 PNG")
-            actual = mask.resize(expected.size, Image.Resampling.NEAREST)
-        predicted = [pixel != 0 for pixel in actual.getdata()]
-        reference = [pixel != 0 for pixel in expected.convert("L").getdata()]
+            if mask.size != expected.size:
+                raise SystemExit(f"預期遮罩尺寸 {expected.size}，實際為 {mask.size}")
+            pixels = mask.tobytes()
+            if set(pixels) - {0, 255}:
+                raise SystemExit("預期輸出為 0/255 二值遮罩")
+        predicted = [pixel != 0 for pixel in pixels]
+        reference = [pixel != 0 for pixel in expected.convert("L").tobytes()]
     intersection = sum(a and b for a, b in zip(predicted, reference))
     union = sum(a or b for a, b in zip(predicted, reference))
     miou = intersection / union if union else 0
