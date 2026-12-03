@@ -90,3 +90,68 @@ pub(crate) fn class_ids(
     let ids: Vec<_> = (0..count as i64).collect();
     Ok((count, vec![ids; counts.len()]))
 }
+
+/// RGB 影像可用 U8 或 [0, 1] 的 F32，遮罩也可用 Bool。
+#[derive(Clone, Copy, Debug)]
+pub enum Pixels<'a> {
+    U8(&'a [u8]),
+    F32(&'a [f32]),
+    Bool(&'a [bool]),
+}
+
+/// 連續陣列，影像是 HWC，遮罩是 CHW 或 HW。
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'a> {
+    pub shape: &'a [usize],
+    pub data: Pixels<'a>,
+}
+
+fn check_data(input: Input<'_>) -> Result<(), String> {
+    let length = match input.data {
+        Pixels::U8(values) => values.len(),
+        Pixels::Bool(values) => values.len(),
+        Pixels::F32(values) => {
+            if values.iter().any(|value| !(0.0..=1.0).contains(value)) {
+                return Err("F32 像素須在 [0, 1]".into());
+            }
+            values.len()
+        }
+    };
+    let expected = input.shape.iter().try_fold(1usize, |size, &dim| size.checked_mul(dim));
+    if expected != Some(length) || length == 0 {
+        return Err(format!("陣列尺寸 {:?} 與資料長度 {length} 不符或為空", input.shape));
+    }
+    Ok(())
+}
+
+pub(crate) fn image_dimensions(input: Input<'_>) -> Result<(usize, usize), String> {
+    let &[height, width, 3] = input.shape else {
+        return Err(format!("影像需為 (H, W, 3)，收到 {:?}", input.shape));
+    };
+    if matches!(input.data, Pixels::Bool(_)) {
+        return Err("影像需為 U8 或 F32".into());
+    }
+    check_data(input)?;
+    Ok((width, height))
+}
+
+pub(crate) fn mask_channels(input: Input<'_>, dimensions: (usize, usize)) -> Result<usize, String> {
+    let (channels, height, width) = match *input.shape {
+        [height, width] => (1, height, width),
+        [channels, height, width] => (channels, height, width),
+        _ => return Err(format!("遮罩需為 (C, H, W) 或 (H, W)，收到 {:?}", input.shape)),
+    };
+    if (width, height) != dimensions {
+        return Err("參考影像與遮罩解析度不符".into());
+    }
+    check_data(input)?;
+    Ok(channels)
+}
+
+pub(crate) fn to_bytes(data: Pixels<'_>) -> std::borrow::Cow<'_, [u8]> {
+    match data {
+        Pixels::U8(values) => std::borrow::Cow::Borrowed(values),
+        Pixels::F32(values) => values.iter().map(|value| (value * 255.0) as u8).collect::<Vec<_>>().into(),
+        Pixels::Bool(values) => values.iter().map(|&value| if value { 255 } else { 0 }).collect::<Vec<_>>().into(),
+    }
+}
