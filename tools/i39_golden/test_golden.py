@@ -25,42 +25,6 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual(graph.merge, -1)
         self.assertEqual(graph.seg_type.tolist(), [[1]])
 
-    def test_reference_generates_three_prompts_and_two_classes_in_both_modes(self):
-        from unittest.mock import patch
-
-        import numpy as np
-
-        from golden import reference
-
-        mask = np.array([[255, 0]], dtype=np.uint8)
-        case = {"id": "one", "refs": ["prompt"]}
-
-        def load_case(entry):
-            return None, entry["refs"], [mask] * len(entry["refs"])
-
-        with (
-            patch("golden.cases", return_value=[case]),
-            patch("golden.load", side_effect=load_case),
-            patch("golden.torch_model.backend") as create_backend,
-            patch("golden.write_png") as write_png,
-        ):
-            backend = create_backend.return_value
-            backend.infer.side_effect = lambda _, refs, masks, **kw: {
-                "class_id": range(len(masks[0])) if masks[0].ndim == 3 else [0],
-                "mask": masks[0] if masks[0].ndim == 3 else [masks[0] > 0],
-            }
-            reference()
-            sweep = [call for call in backend.infer.call_args_list if len(call.args[1]) == 3]
-            self.assertEqual([call.kwargs["mode"] for call in sweep], ["instance", "semantic"])
-            for call in sweep:
-                self.assertEqual(len(call.args[2]), 3)
-                for prompt in call.args[2]:
-                    np.testing.assert_array_equal(prompt, [[[True, False]], [[False, True]]])
-            paths = [str(call.args[0]) for call in write_png.call_args_list]
-            for mode in ("instance", "semantic"):
-                for cid in (0, 1):
-                    self.assertTrue(any(p.endswith(f"{mode}/sweep-n3/{cid}.png") for p in paths))
-
     def test_reference_disables_cudnn_tf32_before_reading_cases(self):
         from unittest.mock import patch
 
@@ -99,3 +63,37 @@ class GoldenTest(unittest.TestCase):
         result = np.asarray(tie["semantic"])
         for color in result[shared]:
             np.testing.assert_array_equal(color, golden["palette"][tie["ids"][1]])
+
+    def test_reference_covers_distinct_prompts_and_explicit_ids_through_n8(self):
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from golden import reference
+
+        mask = np.array([[255, 0]], dtype=np.uint8)
+        entries = [{"id": "one", "refs": ["a"]}, {"id": "two", "refs": ["a", "b"]}]
+
+        def load_case(entry):
+            return None, entry["refs"], [mask] * len(entry["refs"])
+
+        with (
+            patch("golden.cases", return_value=entries),
+            patch("golden.load", side_effect=load_case),
+            patch("golden.torch_model.backend") as create_backend,
+            patch("golden.write_png"),
+            patch("golden.write_json") as write_json,
+        ):
+            backend = create_backend.return_value
+            backend.infer.return_value = {"class_id": [], "mask": []}
+            reference()
+            extra = [call for call in backend.infer.call_args_list if len(call.args[1]) >= 3]
+            self.assertEqual([len(call.args[1]) for call in extra], [3, 3, 4, 4, 8, 8])
+            for call in extra:
+                self.assertEqual(set(call.args[1]), {"a", "b"})
+                self.assertEqual(len(call.args[2]), len(call.args[1]))
+                self.assertEqual(call.args[2][0].shape[0], 3 if len(call.args[1]) == 3 else 2)
+            for call in extra[:2]:
+                np.testing.assert_array_equal(call.kwargs["class_id"], [[0, 2, -7]] * 3)
+            manifest = write_json.call_args.args[1]
+            self.assertEqual([case["id"] for case in manifest[-3:]], ["sweep-n3", "sweep-n4", "sweep-n8"])
