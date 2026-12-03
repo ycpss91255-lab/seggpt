@@ -56,7 +56,7 @@ test-api: _cache
     {{api_cpu}} {{api_cargo}}
 
 api-model mode n:
-    {{api_cpu}} python tools/i39_golden/golden.py --model "$1" --n "$2"
+    {{api_cpu}} python tools/i39_golden/golden.py --model {{mode}} --n {{n}}
 
 api-reference:
     nvidia-smi
