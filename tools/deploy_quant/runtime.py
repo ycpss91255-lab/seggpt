@@ -13,6 +13,17 @@ def output(command):
     return subprocess.check_output(command, text=True, timeout=10).strip()
 
 
+def check_gpu_containers():
+    running = output(["docker", "ps", "--format", "{{.Image}}"])
+    competing = [
+        image for image in running.splitlines()
+        if image.rsplit("/", 1)[-1].startswith(("seggpt-i48-", "seggpt-rust-spike"))
+    ]
+    if competing:
+        raise SystemExit(f"已有量測容器執行中 {'、'.join(competing)}")
+    return running
+
+
 def gpu_memory():
     try:
         result = output([
@@ -60,15 +71,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--case", default="bike-packing-n1")
-    parser.add_argument("--modes", nargs="+", choices=["python", "cuda", "tensorrt"],
+    parser.add_argument("--modes", nargs="+", choices=["python", "python-slim", "cuda", "tensorrt"],
                         default=["python", "cuda", "tensorrt"])
     args = parser.parse_args()
+    slim = args.modes == ["python-slim"]
+    if "python-slim" in args.modes and not slim:
+        parser.error("精簡 Python 請單獨量測，以保留既有基線產物")
     if args.samples < 1:
         parser.error("samples 必須大於零")
     workspace = Path(output(["bash", str(Path(__file__).with_name("workspace.sh"))]))
     out = workspace / "output/i44"
     out.mkdir(parents=True, exist_ok=True)
-    with (out / "gpu-preflight.txt").open("w") as stream:
+    suffix = "-python-slim" if slim else ""
+    (out / f"docker-preflight{suffix}.txt").write_text(check_gpu_containers() + "\n")
+    with (out / f"gpu-preflight{suffix}.txt").open("w") as stream:
         subprocess.run(["nvidia-smi"], stdout=stream, stderr=subprocess.STDOUT, check=True)
     processes = output([
         "nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits",
@@ -82,20 +98,23 @@ def main():
             cache_in_container = f"/ws/{cache.relative_to(workspace)}"
             plans = {
                 "python": ("seggpt-i44-python:local", args.case),
+                "python-slim": ("seggpt-i44-python-slim:local", args.case),
                 "cuda": ("seggpt-i44-rust:local", "cuda", args.case, cache_in_container),
                 "tensorrt": ("seggpt-i44-rust:local", "tensorrt", args.case, cache_in_container),
             }
             for mode in args.modes:
                 label = "tensorrt-empty" if mode == "tensorrt" else mode
+                check_gpu_containers()
                 result = run(out, workspace, label, i, plans[mode])
                 results.append({"mode": label, "sample": i, **result})
                 if mode == "tensorrt" and "error" not in result:
                     if any(cache.rglob("*.engine")):
+                        check_gpu_containers()
                         result = run(out, workspace, "tensorrt-cached", i, plans[mode])
                     else:
                         result = {"error": "空 cache 執行未產生 .engine"}
                     results.append({"mode": "tensorrt-cached", "sample": i, **result})
-                (out / "runtime.json").write_text(json.dumps(results, indent=2) + "\n")
+                (out / f"runtime{suffix}.json").write_text(json.dumps(results, indent=2) + "\n")
     if any("error" in result for result in results):
         raise SystemExit("部分量測失敗，請讀 runtime.json 與各模式日誌")
 

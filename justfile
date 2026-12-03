@@ -23,6 +23,9 @@ deploy-quant-load:
 deploy-quant-runtime samples="3":
     PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/runtime.py --samples "{{samples}}"
 
+deploy-quant-runtime-slim samples="3":
+    PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/runtime.py --samples "{{samples}}" --modes python-slim
+
 deploy-quant-report:
     workspace=$(bash {{tools}}/workspace.sh); \
         PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/summarize.py "$workspace/output/i44"; \
