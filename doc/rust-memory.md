@@ -71,6 +71,26 @@ N=2 初測的端到端中位數由 259.75 升至 265.41 ms。之後取六個 N=2
 
 jemalloc 對照保留 `libjemalloc.so.2` 的映射，峰值降至 1,094.2 MiB，冷啟動升至 11.66 s。CUDA-only 對照移除可見的 TensorRT EP 與 TRT 函式庫後，閒置／峰值為 1,627.8／1,715.5 MiB。此組驗證 CUDA 路徑可不提供 TRT，映像大小則使用下節實體排除檔案的重建版本。
 
+## TensorRT 預建與執行期裁剪
+
+N=1 和 N=2 各離線建置一個 TRT 10.16 engine，EPContext 各 709 bytes，透過 `engines/` 相對路徑載入。第一次嘗試中，Python provider 要求布林值為 `True`，而 ORT 回報外部引擎 cache 需使用相對路徑。已保留兩種錯誤，以及命中 engine cache 時未重產 context 的紀錄。改用新的相對 cache 重新離線建置後得到可重複載入的 context。原始記錄在 `output/i54/epcontext-prebuild*.log`。
+
+| 設定 | 閒置 MiB | 峰值 MiB | 冷啟動 s | 一致率達標 | 最差一致率 | N=1 純推論／端到端 ms | N=2 純推論／端到端 ms |
+|---|---|---|---|---|---|---|---|
+| trt-cache-no-builder | 5675.2 | 5675.4 | 19.41 | 36/36 | 0.99999756 | 94.36／103.12 | 190.25／203.95 |
+| trt-cache-trim | 2433.7 | 2448.5 | 19.07 | 36/36 | 0.99999756 | 94.46／103.51 | 190.21／204.66 |
+| trt-context | 759.0 | 770.5 | 3.47 | 36/36 | 0.99999756 | 94.07／108.14 | 189.76／215.85 |
+| trt-context-no-builder | 760.1 | 771.6 | 3.35 | 36/36 | 0.99999756 | 94.46／108.82 | 189.98／216.29 |
+| trt-context-only | — | — | — | 0/36 | — | — | — |
+| trt-context-trim | 749.6 | 766.9 | 3.28 | 36/36 | 0.99999756 | 94.46／109.65 | 190.30／216.05 |
+| trt-context-trt-registration | 671.2 | 767.7 | 3.56 | 36/36 | 0.99999756 | 94.29／108.67 | 189.90／215.57 |
+
+**事實**。傳統 engine cache 保留原始 ONNX 的 session 載入流程。對它執行 trim，閒置 RSS 由基線 5,667.9 降至 2,433.7 MiB，冷啟動仍為 19.07 s。EPContext 冷啟動為 3.47 s，閒置 RSS 759.0 MiB；加上 trim 時分別為 3.28 s 與 749.6 MiB。兩個預建模式都通過 36/36。移除 builder 資源後，傳統 cache 仍可重用；EPContext 也通過 36/36，冷啟動為 3.35 s。
+
+**事實**。只註冊 TensorRT 並保留 CUDA EP 檔案時，冷啟動 3.56 s，閒置 RSS 671.2 MiB，36/36。移除 CUDA EP 檔案後建立 session 失敗，故沒有可比的 RSS、延遲或推論結果。三輪的原始錯誤都包含 `GetProviderInfo_CUDA() CUDA Provider not available, can't get interface for it`。WSL 驅動掛載下的 `ldd` 也確認標準 TRT provider 連結完整版 `libnvinfer.so.10`、`libnvonnxparser.so.10` 與 `libcudnn.so.9`。實測的裁剪保留這些 runtime 檔案。 [ORT provider 橋接原始碼](https://github.com/microsoft/onnxruntime/blob/main/onnxruntime/core/session/provider_bridge_ort.cc) [ORT TensorRT provider 組態](https://github.com/microsoft/onnxruntime/blob/main/cmake/onnxruntime_providers_tensorrt.cmake) [Lean runtime 討論](https://github.com/microsoft/onnxruntime/issues/23082)
+
+**推論**。傳統 cache 命中後的 RSS 大幅高於 context，符合執行期仍處理原始 ONNX 的差異。只註冊 TensorRT 且保留 CUDA EP 檔案能正常推論，顯示 CUDA 共享庫依賴與是否在 session 註冊 CUDA fallback 是兩個獨立條件。
+
 ## #53 與 #44 映像差額
 
 從 PR #53 的 head `461a4fa450a149f39cfd9c27eef26f484c9fd088` 讀取 Dockerfile。用 `docker image inspect` 量本機占用、`docker history` 查新增圖層，再從未啟動的暫存容器列出 `/opt` 的檔案與實際位元組。原始清單在 `output/i54/pr53-*` 與 `output/i54/i44-rust-*`。 [PR #53](https://github.com/ycpss91255-lab/seggpt/pull/53)
