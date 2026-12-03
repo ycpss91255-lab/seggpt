@@ -49,3 +49,6 @@ trt config: _cache
 summary +configs:
     args=(); for config in "$@"; do args+=("{{out}}/$config"); done; {{container}} {{image}} python {{tools}}/summary.py "${args[@]}"
 
+
+diagnose:
+    {{container}} {{image}} python {{tools}}/diagnose.py {{out}}/strong-fp32 {{out}}/early-mlp-fp16
