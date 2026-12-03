@@ -52,19 +52,31 @@ def reference():
     backend = torch_model.backend()
     configure_reference_precision("fp32")
     entries = cases()
-    single = next(case for case in entries if len(case["refs"]) == 1)
-    extra = {**single, "id": "sweep-n3", "refs": single["refs"] * 3}
-    for case in [*entries, extra]:
+    pair = next(case for case in entries if len(case["refs"]) == 2)
+    for n in (3, 4, 8):
+        extra = {**pair, "id": f"sweep-n{n}", "multiclass": True,
+                 "refs": [pair["refs"][i % 2] for i in range(n)]}
+        if n == 3:
+            extra["class_id"] = [[0, 2, -7] for _ in range(n)]
+        entries.append(extra)
+    for case in entries:
         target, refs, masks = load(case)
+        ids = case.get("class_id")
         for mode in ("instance", "semantic"):
             prompts = masks
-            if mode == "semantic" or case["id"] == "sweep-n3":
-                # 明確提供背景類別，使 semantic 比對能辨別前景與背景。
+            if ids is not None:
+                prompts = [np.stack((mask > 0, mask == 0, np.ones_like(mask, dtype=bool)))
+                           for mask in masks]
+            elif mode == "semantic" or case.get("multiclass"):
                 prompts = [np.stack((mask > 0, mask == 0)) for mask in masks]
-            result = backend.infer(target, refs, prompts, mode=mode)
+            result = backend.infer(
+                target, refs, prompts, mode=mode,
+                class_id=[np.asarray(row) for row in ids] if ids is not None else None,
+            )
             output = OUTPUT / "i39" / "torch" / mode / case["id"]
             for cid, mask in zip(result["class_id"], result["mask"]):
                 write_png(output / f"{cid}.png", mask.astype(np.uint8) * 255)
+    write_json(OUTPUT / "i39" / "cases.json", entries)
 
 
 def model_fixture(model, n, mode):
