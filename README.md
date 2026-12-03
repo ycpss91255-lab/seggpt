@@ -29,6 +29,8 @@ Jetson / L4T (JetPack 6, aarch64) builds with the same commands — the
 Dockerfile selects an arm64 flavour from `TARGETARCH`; see
 [docker/doc/jetson.md](docker/doc/jetson.md).
 
+The Rust runtime image for aarch64 / Jetson requires validation on physical hardware. See [#41](https://github.com/ycpss91255-lab/seggpt/issues/41).
+
 Inside the container, Python API:
 
 ```python
@@ -86,6 +88,32 @@ seggpt/
     ├── test/TEST.md
     └── README.{zh-TW,zh-CN,ja}.md
 ```
+
+## Rust runtime on Linux x86-64
+
+Build the runtime and run the CPU tests in a separate container. The CPU tests use the committed golden fixtures and run with networking disabled. Docker needs network access to build the images.
+
+```bash
+just rust-runtime-image --no-cache
+just rust-runtime-test --no-cache
+```
+
+For the WSL2 GPU smoke test, put an exported `instance_n2.onnx` in a model directory inside `SEGGPT_WORKSPACE`. Use an existing artifact or export it from `model/seggpt_vit_large.pth` inside that workspace with the following commands.
+
+```bash
+# SEGGPT_WORKSPACE must contain this checkout.
+export SEGGPT_WORKSPACE=/path/to/workspace
+just --justfile tools/spike/justfile onnx-build-image
+just --justfile rust/justfile api-model instance 2
+```
+
+Run the smoke test with the model directory. It mounts the ONNX model at runtime, checks that the GPU is idle, and compares the output mask to the checked-in hmbb expected mask. A passing result has mIoU > 0.9.
+
+```bash
+just rust-runtime-smoke "$SEGGPT_WORKSPACE/output/i39/models"
+```
+
+See the [Rust runtime measurements](doc/rust-runtime.md).
 
 ## Tests
 

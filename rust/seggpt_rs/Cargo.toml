@@ -2,6 +2,7 @@
 name = "seggpt_rs"
 version = "0.1.0"
 edition = "2021"
+default-run = "seggpt_rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -56,21 +56,30 @@ fn strong_fp32_n2_matches_pytorch() {
         .status()
         .unwrap();
     assert!(status.success(), "強型別 N=2 engine 推論失敗");
-    let cases: Vec<Value> = serde_json::from_slice(
-        &fs::read(workspace.join("data/testset/cases.json")).unwrap(),
-    )
-    .unwrap();
+    let cases: Vec<Value> =
+        serde_json::from_slice(&fs::read(workspace.join("data/testset/cases.json")).unwrap())
+            .unwrap();
     let failures: Vec<_> = cases
         .iter()
         .filter(|case| case["refs"].as_array().unwrap().len() == 2)
         .filter_map(|case| {
             let id = case["id"].as_str().unwrap();
-            let reference = image::open(workspace.join("output/torch-fp32").join(id).join("mask.png"))
+            let reference = image::open(
+                workspace
+                    .join("output/torch-fp32")
+                    .join(id)
+                    .join("mask.png"),
+            )
+            .unwrap()
+            .into_luma8();
+            let got = image::open(output.join(id).join("mask.png"))
                 .unwrap()
                 .into_luma8();
-            let got = image::open(output.join(id).join("mask.png")).unwrap().into_luma8();
             assert_eq!(reference.dimensions(), got.dimensions(), "{id}");
-            let same = reference.as_raw().iter().zip(got.as_raw())
+            let same = reference
+                .as_raw()
+                .iter()
+                .zip(got.as_raw())
                 .filter(|(expected, actual)| (**expected > 0) == (**actual > 0))
                 .count();
             let agreement = same as f64 / reference.as_raw().len() as f64;

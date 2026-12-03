@@ -74,6 +74,34 @@ seggpt/
     └── README.{zh-TW,zh-CN,ja}.md
 ```
 
+## Linux x86-64 向け Rust 実行イメージ
+
+Rust の aarch64／Jetson 向け実行イメージは実機での検証が必要です。[#41](https://github.com/ycpss91255-lab/seggpt/issues/41) を参照してください。
+
+Docker で実行イメージをビルドし、別のコンテナで CPU テストを実行します。テストにはリポジトリ内の golden fixture を使用し、実行時はネットワークを無効にします。ビルドにはネットワーク接続が必要です。
+
+```bash
+just rust-runtime-image --no-cache
+just rust-runtime-test --no-cache
+```
+
+WSL2 で GPU スモークテストを実行する前に、`SEGGPT_WORKSPACE` 内のモデルディレクトリに `instance_n2.onnx` を配置します。既存の成果物を使うか、ワークスペースに `model/seggpt_vit_large.pth` を置いて次のコマンドでエクスポートします。
+
+```bash
+# SEGGPT_WORKSPACE must contain this checkout.
+export SEGGPT_WORKSPACE=/path/to/workspace
+just --justfile tools/spike/justfile onnx-build-image
+just --justfile rust/justfile api-model instance 2
+```
+
+スモークテストにモデルディレクトリを渡します。実行時に ONNX をマウントし、GPU がアイドル状態であることを確認してから、出力マスクを hmbb の期待マスクと比較します。合格基準は mIoU > 0.9 です。
+
+```bash
+just rust-runtime-smoke "$SEGGPT_WORKSPACE/output/i39/models"
+```
+
+結果は [Rust 実行イメージの計測](rust-runtime.md) を参照してください。
+
 ## テスト
 
 詳細なテストインベントリは [TEST.md](test/TEST.md) を参照。
