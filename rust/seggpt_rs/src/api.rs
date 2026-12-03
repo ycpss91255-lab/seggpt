@@ -243,7 +243,7 @@ pub struct Inference {
     pub class_id: Vec<i64>,
     pub inference_latency_ms: f64,
     /// ORT CUDA arena 在目前 session 生命期內的 MaxInUse（MiB）。
-    /// 同模式與 N 的後續請求會共用該峰值。略過全部類別時回傳 0。
+    /// 同模式與 N 的後續請求會共用該峰值。EPContext 或略過全部類別時回傳 0。
     pub gpu_mem_mb: f64,
 }
 

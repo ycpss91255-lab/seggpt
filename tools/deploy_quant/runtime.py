@@ -35,7 +35,7 @@ def gpu_memory():
         return None
 
 
-def run(out, workspace, label, count, arguments):
+def run(out, workspace, label, count, arguments, *, snapshot_rss=None):
     with TemporaryDirectory(prefix="sample-", dir=out) as folder:
         cidfile = Path(folder) / "cid"
         command = [
@@ -55,7 +55,10 @@ def run(out, workspace, label, count, arguments):
             stream.write(json.dumps(command) + "\n")
             stream.flush()
             try:
-                result = measure(command, 1800, resolve_pid=resolve_pid, sample_gpu=gpu_memory, stderr=stream)
+                result = measure(
+                    command, 1800, resolve_pid=resolve_pid, sample_gpu=gpu_memory,
+                    stderr=stream, snapshot_rss=snapshot_rss,
+                )
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 result = {"error": str(exc)}
             finally:
