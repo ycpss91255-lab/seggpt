@@ -12,7 +12,7 @@ case "$config" in
         ep=$config
         model=()
         ;;
-    autocast|attention-fp32|decoder-fp32|last4-fp32)
+    autocast|attention-fp32|decoder-fp32|last4-fp32|early-mlp-fp16)
         ep=tensorrt-mixed
         model=(--model-dir "$scratch")
         for n in 1 2; do

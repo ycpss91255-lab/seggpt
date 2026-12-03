@@ -8,6 +8,7 @@ class Policy(Enum):
     ATTENTION_FP32 = "attention-fp32"
     DECODER_FP32 = "decoder-fp32"
     LAST4_FP32 = "last4-fp32"
+    EARLY_MLP_FP16 = "early-mlp-fp16"
 
 
 def parse_policy(name):
@@ -20,6 +21,8 @@ def fp16_nodes(nodes, policy):
         if node.op_type not in {"Conv", "Gemm", "MatMul"}:
             continue
         path = node.name.removeprefix("/model")
+        if policy == Policy.EARLY_MLP_FP16 and not re.match(r"/blocks\.(?:[0-9]|1[01])/mlp/", path):
+            continue
         # 擴大 FP32 到 QK 與 AV，保留 qkv/proj 線性投影。
         if policy != Policy.AUTOCAST and re.search(r"/attn/MatMul(?:_\d+)?$", path):
             continue
