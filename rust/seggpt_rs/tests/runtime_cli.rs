@@ -39,5 +39,8 @@ fn runtime_cli_advertises_measurement_protocol() {
         .output()
         .unwrap();
     let usage = String::from_utf8(help.stdout).unwrap();
-    assert!(usage.contains("--measure"), "正式入口應提供量測握手：{usage}");
+    assert!(
+        usage.contains("--measure"),
+        "正式入口應提供量測握手：{usage}"
+    );
 }

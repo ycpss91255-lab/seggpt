@@ -21,20 +21,31 @@ fn default_trims_only_on_linux_glibc() {
 fn sets_expected_ort_initializer_options() {
     let environment = ort::init().build().unwrap();
     let settings = [
-        ("device-initializers", c"session.use_device_allocator_for_initializers"),
+        (
+            "device-initializers",
+            c"session.use_device_allocator_for_initializers",
+        ),
         ("no-prepacking", c"session.disable_prepacking"),
-        ("external-direct", c"session.use_external_initializer_file_buffers_directly"),
+        (
+            "external-direct",
+            c"session.use_external_initializer_file_buffers_directly",
+        ),
     ];
     for (name, expected) in settings {
         let experiment = MemoryExperiment::parse(Some(name));
         assert!(experiment.is_ok(), "無法解析 ORT initializer 選項 {name}");
-        let builder = experiment.unwrap().configure(Session::builder(&environment).unwrap()).unwrap();
+        let builder = experiment
+            .unwrap()
+            .configure(Session::builder(&environment).unwrap())
+            .unwrap();
         for (_, key) in settings {
             let mut present = 0;
             // SessionBuilder 持有有效的 OrtSessionOptions，key 與輸出位置在呼叫期間有效。
             unsafe {
                 ort::Error::result_from_status((ort::api().HasSessionConfigEntry)(
-                    builder.ptr(), key.as_ptr(), &mut present,
+                    builder.ptr(),
+                    key.as_ptr(),
+                    &mut present,
                 ))
             }
             .unwrap();
@@ -45,7 +56,10 @@ fn sets_expected_ort_initializer_options() {
         // ORT 將設定值及結尾 NUL 寫入 value，並回傳實際長度。
         unsafe {
             ort::Error::result_from_status((ort::api().GetSessionConfigEntry)(
-                builder.ptr(), expected.as_ptr(), value.as_mut_ptr().cast(), &mut length,
+                builder.ptr(),
+                expected.as_ptr(),
+                value.as_mut_ptr().cast(),
+                &mut length,
             ))
         }
         .unwrap();

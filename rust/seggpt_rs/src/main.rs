@@ -1,6 +1,8 @@
 use image::{GrayImage, RgbImage};
 use ort::{ep, session::Session, value::TensorRef};
-use seggpt_rs::{cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask, MemoryExperiment};
+use seggpt_rs::{
+    cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask, MemoryExperiment,
+};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};
@@ -189,7 +191,12 @@ fn create_session(
         let options = options.with_engine_cache_path(cache.to_string_lossy());
         let mut providers = vec![options.build().error_on_failure()];
         if kind.uses_cuda_fallback() {
-            providers.push(ep::CUDA::default().with_tf32(false).build().error_on_failure());
+            providers.push(
+                ep::CUDA::default()
+                    .with_tf32(false)
+                    .build()
+                    .error_on_failure(),
+            );
         }
         providers
     } else {
@@ -211,7 +218,8 @@ fn create_session(
             .map_err(|error| error.to_string())?;
     }
     let memory = MemoryExperiment::from_env()?;
-    let session = memory.configure(builder)?
+    let session = memory
+        .configure(builder)?
         .with_execution_providers(providers)
         .map_err(|error| format!("{provider} N={n}: {error}"))?
         .commit_from_file(path)

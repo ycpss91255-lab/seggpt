@@ -41,7 +41,9 @@ impl MemoryExperiment {
             Self::NoCpuArena => {
                 // builder 仍持有有效且獨占的 OrtSessionOptions。
                 unsafe {
-                    ort::Error::result_from_status((ort::api().DisableCpuMemArena)(builder.ptr_mut()))
+                    ort::Error::result_from_status((ort::api().DisableCpuMemArena)(
+                        builder.ptr_mut(),
+                    ))
                 }
                 .map_err(|error| error.to_string())?;
                 Ok(builder)
@@ -53,9 +55,10 @@ impl MemoryExperiment {
                 config(builder, "session.use_device_allocator_for_initializers")
             }
             Self::NoPrepacking => config(builder, "session.disable_prepacking"),
-            Self::ExternalDirect => {
-                config(builder, "session.use_external_initializer_file_buffers_directly")
-            }
+            Self::ExternalDirect => config(
+                builder,
+                "session.use_external_initializer_file_buffers_directly",
+            ),
             Self::Baseline | Self::Trim => Ok(builder),
         }
     }
@@ -69,7 +72,9 @@ impl MemoryExperiment {
 }
 
 fn config(builder: SessionBuilder, key: &str) -> Result<SessionBuilder, String> {
-    builder.with_config_entry(key, "1").map_err(|error| error.to_string())
+    builder
+        .with_config_entry(key, "1")
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
