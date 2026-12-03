@@ -6,10 +6,10 @@ from pathlib import Path
 def providers_for(context, n):
     return [
         ("TensorrtExecutionProvider", {
-            "trt_engine_cache_enable": "1",
+            "trt_engine_cache_enable": "True",
             "trt_engine_cache_path": str(context / "engines"),
             "trt_engine_cache_prefix": f"seggpt_n{n}",
-            "trt_dump_ep_context_model": "1",
+            "trt_dump_ep_context_model": "True",
             "trt_ep_context_file_path": str(context / f"seggpt_n{n}.onnx"),
             "trt_ep_context_embed_mode": "0",
         }),
