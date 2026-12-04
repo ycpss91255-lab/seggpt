@@ -2,7 +2,7 @@
 
 **可以將 SegGPT 的推論後端重構為 Rust，建議以固定 prompt 數的 ONNX 與 ORT TensorRT EP FP32 部署。** RTX 5070 Ti／WSL2 上的單一二值遮罩管線已通過對 PyTorch FP32 的逐案例驗證。上線前須補齊既有 API 與多類別行為、驗證映像與 CI，並在目標 Jetson 上確認 ORT／CUDA／TensorRT 相容性、精度、延遲與記憶體預算。[Rust ORT](rust-ort.md)、[混合精度](fp16-mixed.md)、[#41 實機驗證](https://github.com/ycpss91255-lab/seggpt/issues/41)
 
-部署收益主要來自較小的映像、較短的首推時間（CUDA 或 TensorRT 有 engine cache）、較少的可辨識映像 CVE、移除 Python runtime，以及 Rust 應用層的記憶體安全。穩態推論的加速來自 TensorRT 等推論引擎與精度路徑。Rust 受測配置的閒置 RSS 均高於 Python，TensorRT 空 cache 也拉長首推。原生函式庫、engine 建置、精度及目標平台相容性仍是部署風險。[部署與安全量測](deploy-quant.md)、[Rust ORT](rust-ort.md)
+在 #44 的基線中，Rust 受測配置的閒置 RSS 高於精簡 Python，TensorRT 空 cache 也拉長冷啟動。#54 的實驗顯示，閒置 RSS 差額主要來自 ORT 建立 session 時使用的暫存權重副本，其釋放後的頁面仍駐留在 heap。正式 Rust runtime 在 Linux glibc 上預設於 session 載入後呼叫 `malloc_trim` 回收頁面，TensorRT 部署則採用離線預建的 EPContext engine。正式 CUDA 與預建 TensorRT 的閒置及觀測峰值 RSS 均低於同輪精簡 Python。[Rust 記憶體與冷啟動](rust-memory.md)
 
 ## ONNX 匯出與遮罩一致率
 
