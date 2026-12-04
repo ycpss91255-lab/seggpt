@@ -2,8 +2,6 @@
 
 2026-12-03（臺北時間）於 WSL2、RTX 5070 Ti 16 GiB、linux/amd64 執行。Python 使用 PyTorch 2.7.1+cu128 的 `SegGPTBackend`。repo 的 FastAPI runtime stage 尚未啟用，本次映像直接啟動 backend，未包含 HTTP 服務。Rust 使用 #43 的 `857095f93e440d23160f073ec117834131214219`、`ort 2.0.0-rc.15` 和 ONNX Runtime 1.31.1。
 
-#54 沿用本次方法重測，並補上 RSS 拆解、預建 TensorRT 及映像裁剪比較。 [Rust runtime 的記憶體與冷啟動](rust-memory.md)
-
 ## 精簡 Python 與 Rust 的部署差距
 
 精簡 Python 映像的 Docker 本機占用為 10.579 GB，Rust 為 6.149 GB，相差 4.430 GB。同一個 DAVIS FP32 案例，精簡 Python 到首推完成的中位數為 24.94 秒，Rust CUDA 為 9.24 秒。上游 Conda 版保留為參考。三者都使用 workspace 掛載模型與資料。Python 使用 CUDA 12.8／cuDNN 9.7.1，Rust 使用 CUDA 13／cuDNN 9，且 Rust 映像包含 TensorRT 10 與 Linux sm_120、PTX engine 建置資源。

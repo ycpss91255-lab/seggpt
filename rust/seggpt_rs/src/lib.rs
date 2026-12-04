@@ -155,33 +155,3 @@ mod api;
 mod onnx;
 pub use api::{Inference, Input, Mode, Pixels};
 pub use onnx::{cuda_provider, SegGpt};
-
-mod memory;
-pub use memory::MemoryExperiment;
-
-#[cfg(test)]
-mod memory_experiment_tests {
-    use super::MemoryExperiment;
-
-    #[test]
-    fn parses_a_single_experiment_and_defaults_to_glibc_trim() {
-        let expected = if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            MemoryExperiment::Trim
-        } else {
-            MemoryExperiment::Baseline
-        };
-        assert_eq!(MemoryExperiment::parse(None).unwrap(), expected);
-        for (name, expected) in [
-            ("baseline", MemoryExperiment::Baseline),
-            ("trim", MemoryExperiment::Trim),
-            ("no-cpu-arena", MemoryExperiment::NoCpuArena),
-            ("no-memory-pattern", MemoryExperiment::NoMemoryPattern),
-            ("device-initializers", MemoryExperiment::DeviceInitializers),
-            ("no-prepacking", MemoryExperiment::NoPrepacking),
-            ("external-direct", MemoryExperiment::ExternalDirect),
-        ] {
-            assert_eq!(MemoryExperiment::parse(Some(name)).unwrap(), expected);
-        }
-        assert!(MemoryExperiment::parse(Some("trim,no-cpu-arena")).is_err());
-    }
-}

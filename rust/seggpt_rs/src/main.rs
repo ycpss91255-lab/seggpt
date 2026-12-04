@@ -1,8 +1,6 @@
 use image::{GrayImage, RgbImage};
 use ort::{ep, session::Session, value::TensorRef};
-use seggpt_rs::{
-    cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask, MemoryExperiment,
-};
+use seggpt_rs::{cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};
@@ -118,16 +116,9 @@ enum Provider {
     Cuda,
     CudaTf32,
     TensorRt,
-    TensorRtOnly,
     TensorRtFp16,
     TensorRtLayerNorm,
     TensorRtMixed,
-}
-
-impl Provider {
-    fn uses_cuda_fallback(self) -> bool {
-        self != Self::TensorRtOnly
-    }
 }
 
 fn parse_ep(name: &str) -> Result<Provider> {
@@ -135,7 +126,6 @@ fn parse_ep(name: &str) -> Result<Provider> {
         "cuda" => Ok(Provider::Cuda),
         "cuda-tf32" => Ok(Provider::CudaTf32),
         "tensorrt" => Ok(Provider::TensorRt),
-        "tensorrt-only" => Ok(Provider::TensorRtOnly),
         "tensorrt-fp16" => Ok(Provider::TensorRtFp16),
         "tensorrt-fp16-layernorm" => Ok(Provider::TensorRtLayerNorm),
         "tensorrt-mixed" => Ok(Provider::TensorRtMixed),
@@ -189,16 +179,13 @@ fn create_session(
         let cache = engine_cache.unwrap_or_else(|| Path::new(cache));
         fs::create_dir_all(cache)?;
         let options = options.with_engine_cache_path(cache.to_string_lossy());
-        let mut providers = vec![options.build().error_on_failure()];
-        if kind.uses_cuda_fallback() {
-            providers.push(
-                ep::CUDA::default()
-                    .with_tf32(false)
-                    .build()
-                    .error_on_failure(),
-            );
-        }
-        providers
+        vec![
+            options.build().error_on_failure(),
+            ep::CUDA::default()
+                .with_tf32(false)
+                .build()
+                .error_on_failure(),
+        ]
     } else {
         vec![cuda_provider(provider == "cuda-tf32", n)
             .build()
@@ -217,14 +204,11 @@ fn create_session(
             .with_log_level(ort::logging::LogLevel::Info)
             .map_err(|error| error.to_string())?;
     }
-    let memory = MemoryExperiment::from_env()?;
-    let session = memory
-        .configure(builder)?
+    let session = builder
         .with_execution_providers(providers)
         .map_err(|error| format!("{provider} N={n}: {error}"))?
         .commit_from_file(path)
         .map_err(|error| format!("{provider} N={n}: {error}"))?;
-    memory.after_load()?;
     Ok(session)
 }
 
@@ -439,14 +423,6 @@ mod precision_tests {
         );
         assert_eq!(parse_ep("tensorrt-mixed").unwrap(), Provider::TensorRtMixed);
         assert!(parse_ep("tensorrt-unknown").is_err());
-    }
-
-    #[test]
-    fn tensorrt_only_disables_cuda_fallback() {
-        let kind = parse_ep("tensorrt-only").unwrap();
-        assert_eq!(kind, Provider::TensorRtOnly);
-        assert!(!kind.uses_cuda_fallback());
-        assert!(Provider::TensorRt.uses_cuda_fallback());
     }
 
     #[test]

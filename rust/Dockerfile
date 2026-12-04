@@ -14,13 +14,11 @@ ENTRYPOINT ["python", "/usr/local/lib/runtime-smoke.py"]
 
 FROM python:3.11-slim-bookworm AS native
 RUN pip install --no-cache-dir 'onnxruntime-gpu[cuda,cudnn]==1.31.1' 'tensorrt-cu13-libs==10.16.1.11'
-ARG TRT_BUILDER_RESOURCES=linux
-COPY copy-trt-runtime.sh /usr/local/bin/copy-trt-runtime.sh
 RUN set -eu; site=/usr/local/lib/python3.11/site-packages; \
     mkdir -p /native/ort /native/cuda /native/trt; \
     cp -a "$site"/onnxruntime/capi/libonnxruntime*.so* /native/ort/; \
     for dir in "$site"/nvidia/*/lib; do cp -a "$dir"/lib*.so* /native/cuda/; done; \
-    bash /usr/local/bin/copy-trt-runtime.sh "$site/tensorrt_libs" /native/trt "$TRT_BUILDER_RESOURCES"
+    cp -a "$site"/tensorrt_libs/lib*.so* /native/trt/
 
 FROM ubuntu:24.04 AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libstdc++6 && \
