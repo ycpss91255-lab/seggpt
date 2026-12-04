@@ -6,6 +6,8 @@ SegGPT visual prompt 分割 backend。给定一张 target image 与一组以上�
 
 本 repo 只负责纯推理。Mask 完整性判断、bbox 计算、RLE 编码、status code 都是下游 consumer 的责任。
 
+Rust 版（ONNX＋ONNX Runtime／TensorRT）在 [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs) 维护。
+
 ## 架构
 
 三层分层，由下往上包：

@@ -6,6 +6,8 @@ SegGPT visual prompt segmentation backend. Given a target image and one or more 
 
 This repository ships only raw inference. Quality judgement, bbox computation, RLE encoding, and status codes are responsibilities of downstream consumers.
 
+A Rust implementation (ONNX + ONNX Runtime / TensorRT) is maintained in [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs).
+
 ## Architecture
 
 Three layers, each builds on the previous:

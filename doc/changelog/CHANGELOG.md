@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Rust**：撤回 #46、#47、#49–#53、#55 的 Rust 相關合併，檔案回到 #29（`30c0967`）的狀態；Rust 版改由 [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs) 維護，四語 README 加上指向連結（#58）。
+
 ### Changed
 
 - **CI**：`.github/workflows/main.yaml` 加上 `merge_group` 觸發，並新增聚合 job `ci-rollup`（needs `call-docker-build`），作為 main merge queue 唯一的必要 check。

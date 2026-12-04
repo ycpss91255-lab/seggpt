@@ -6,6 +6,8 @@ SegGPT visual prompt セグメンテーション backend。target image と 1 �
 
 このリポジトリは純粋な推論のみを担う。Mask の完全性判定、bbox 計算、RLE エンコード、status code は下流 consumer の責任。
 
+Rust 版（ONNX＋ONNX Runtime／TensorRT）は [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs) で管理している。
+
 ## アーキテクチャ
 
 3 層レイヤ、下から積み上がる:
