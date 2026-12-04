@@ -147,11 +147,3 @@ pub fn postprocess(
     }
     mask
 }
-
-#[cfg(test)]
-mod api_tests;
-
-mod api;
-mod onnx;
-pub use api::{Inference, Input, Mode, Pixels};
-pub use onnx::{cuda_provider, SegGpt};

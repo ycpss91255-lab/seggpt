@@ -1,6 +1,6 @@
 use image::{GrayImage, RgbImage};
 use ort::{ep, session::Session, value::TensorRef};
-use seggpt_rs::{cuda_provider, normalize_pairs, postprocess, resize_linear, resize_mask};
+use seggpt_rs::{normalize_pairs, postprocess, resize_linear, resize_mask};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs::{self, File};
@@ -109,6 +109,22 @@ fn write_f32(path: &Path, values: &[f32]) -> Result<()> {
     }
     file.flush()?;
     Ok(())
+}
+
+fn cuda_provider(tf32: bool, n: usize) -> ep::CUDA {
+    let mut cuda = ep::CUDA::default().with_tf32(tf32);
+    // 與 #35 的大型 sweep 使用相同的分配策略及 cuDNN 搜尋設定。
+    if n >= 4 {
+        cuda = cuda
+            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested)
+            .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic);
+    }
+    if n == 8 {
+        cuda = cuda
+            .with_conv_max_workspace(false)
+            .with_memory_limit(15 * 1024 * 1024 * 1024);
+    }
+    cuda
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
