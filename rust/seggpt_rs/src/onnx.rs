@@ -125,7 +125,7 @@ impl SegGpt {
             .get("pred")
             .ok_or("ONNX 缺少 pred 輸出")?
             .try_extract_tensor::<f32>()?;
-        if shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
+        if &shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
             return Err(format!("ONNX pred 尺寸異常：{shape:?}").into());
         }
         let prediction = prediction.to_vec();

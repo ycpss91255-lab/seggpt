@@ -31,16 +31,3 @@ deploy-quant-report:
         PYTHONDONTWRITEBYTECODE=1 python3 {{tools}}/summarize.py "$workspace/output/i44"; \
         python3 {{tools}}/report.py < "$workspace/output/i44/rows.json" \
         > "$workspace/output/i44/summary.md"
-
-# 傳入 --no-cache 可重建所有映像層。
-rust-runtime-image *flags:
-    docker build {{flags}} --target runtime -t seggpt-i40-runtime:local rust
-    bash rust/runtime-check.sh
-
-rust-runtime-test *flags:
-    docker build {{flags}} --target test -t seggpt-i40-test:local rust
-    docker run --rm --network none seggpt-i40-test:local
-
-rust-runtime-smoke $model_dir:
-    docker build --target smoke-tools -t seggpt-i40-smoke:local rust
-    bash rust/runtime-gpu.sh "$model_dir"

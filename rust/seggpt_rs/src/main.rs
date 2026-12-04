@@ -148,11 +148,7 @@ fn tensorrt_provider(provider: &str, n: usize, detailed_log: bool) -> (&'static 
         .with_engine_cache(true)
         .with_engine_cache_path(cache)
         .with_engine_cache_prefix(format!("seggpt_n{n}"));
-    let options = if layernorm {
-        options.with_layer_norm_fp32_fallback(true)
-    } else {
-        options
-    };
+    let options = if layernorm { options.with_layer_norm_fp32_fallback(true) } else { options };
     (cache, options)
 }
 
@@ -160,8 +156,7 @@ fn resolve_model_path(kind: Provider, directory: Option<&Path>, n: usize) -> Res
     if kind == Provider::TensorRtMixed && directory.is_none() {
         return Err("tensorrt-mixed 需要 --model-dir".into());
     }
-    Ok(directory
-        .unwrap_or_else(|| Path::new("/ws/output/onnx"))
+    Ok(directory.unwrap_or_else(|| Path::new("/ws/output/onnx"))
         .join(format!("seggpt_n{n}.onnx")))
 }
 
@@ -229,7 +224,7 @@ fn run_case(session: &mut Session, case: &Case, out: &Path, dump: bool) -> Resul
         let outputs = session.run(ort::inputs!["images" => images, "masks" => masks])?;
         let elapsed = run.elapsed().as_secs_f64() * 1000.0;
         let (pred_shape, pred) = outputs["pred"].try_extract_tensor::<f32>()?;
-        if pred_shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
+        if &pred_shape[..] != [1, 3, SIDE as i64, SIDE as i64] {
             return Err(format!("pred 尺寸異常：{pred_shape:?}").into());
         }
         let mask = postprocess(pred, SIDE, SIDE, width as usize, height as usize);
@@ -274,12 +269,8 @@ fn main() -> Result<()> {
             "--dump-preproc" => dump = true,
             "--output" => out = Some(PathBuf::from(args.next().ok_or("--output 需要路徑")?)),
             "--ep" => provider = Some(args.next().ok_or("--ep 需要執行提供者")?),
-            "--model-dir" => {
-                model_dir = Some(PathBuf::from(args.next().ok_or("--model-dir 需要路徑")?))
-            }
-            "--engine-cache" => {
-                engine_cache = Some(PathBuf::from(args.next().ok_or("--engine-cache 需要路徑")?))
-            }
+            "--model-dir" => model_dir = Some(PathBuf::from(args.next().ok_or("--model-dir 需要路徑")?)),
+            "--engine-cache" => engine_cache = Some(PathBuf::from(args.next().ok_or("--engine-cache 需要路徑")?)),
             "--case" => case_id = Some(args.next().ok_or("--case 需要案例 ID")?),
             "--n" => {
                 let n = args.next().ok_or("--n 需要 prompt 數量")?.parse()?;
@@ -307,11 +298,7 @@ fn main() -> Result<()> {
             provider.as_deref().unwrap_or("preproc")
         ))
     });
-    let testset = std::env::var_os("SEGGPT_TESTSET");
-    let data = testset
-        .as_deref()
-        .map(Path::new)
-        .unwrap_or_else(|| Path::new("/ws/data/testset"));
+    let data = Path::new("/ws/data/testset");
     let mut cases: Vec<Value> = serde_json::from_reader(File::open(data.join("cases.json"))?)?;
     if let Some(id) = case_id {
         cases.retain(|case| case["id"] == id);
@@ -350,14 +337,7 @@ fn main() -> Result<()> {
             if group.peek().is_none() {
                 continue;
             }
-            let mut session = create_session(
-                &environment,
-                &provider,
-                n,
-                profile.as_deref(),
-                model_dir.as_deref(),
-                engine_cache.as_deref(),
-            )?;
+            let mut session = create_session(&environment, &provider, n, profile.as_deref(), model_dir.as_deref(), engine_cache.as_deref())?;
             for value in group {
                 let case = Case::load(data, value)?;
                 run_case(&mut session, &case, &out.join(&case.id), dump)?;
@@ -417,10 +397,7 @@ mod precision_tests {
 
     #[test]
     fn parses_experimental_tensorrt_providers() {
-        assert_eq!(
-            parse_ep("tensorrt-fp16-layernorm").unwrap(),
-            Provider::TensorRtLayerNorm
-        );
+        assert_eq!(parse_ep("tensorrt-fp16-layernorm").unwrap(), Provider::TensorRtLayerNorm);
         assert_eq!(parse_ep("tensorrt-mixed").unwrap(), Provider::TensorRtMixed);
         assert!(parse_ep("tensorrt-unknown").is_err());
     }
