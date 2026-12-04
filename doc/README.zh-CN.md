@@ -6,6 +6,8 @@ SegGPT visual prompt 分割 backend。给定一张 target image 与一组以上�
 
 本 repo 只负责纯推理。Mask 完整性判断、bbox 计算、RLE 编码、status code 都是下游 consumer 的责任。
 
+Rust 版（ONNX＋ONNX Runtime／TensorRT）在 [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs) 维护。
+
 ## 架构
 
 三层分层，由下往上包：
@@ -73,34 +75,6 @@ seggpt/
     ├── test/TEST.md
     └── README.{zh-TW,zh-CN,ja}.md
 ```
-
-## Linux x86-64 Rust 运行镜像
-
-Rust aarch64／Jetson 运行镜像需要实机验证。见 [#41](https://github.com/ycpss91255-lab/seggpt/issues/41)。
-
-通过 Docker 构建运行镜像，并在独立的容器内运行 CPU 测试。测试使用仓库内的 golden fixture，运行时禁用网络。构建镜像需要网络。
-
-```bash
-just rust-runtime-image --no-cache
-just rust-runtime-test --no-cache
-```
-
-在 WSL2 运行 GPU 冒烟测试前，将 `instance_n2.onnx` 放到 `SEGGPT_WORKSPACE` 内的模型目录。可以使用已有产物，或将权重放到工作区的 `model/seggpt_vit_large.pth` 后运行以下命令导出。
-
-```bash
-# SEGGPT_WORKSPACE must contain this checkout.
-export SEGGPT_WORKSPACE=/path/to/workspace
-just --justfile tools/spike/justfile onnx-build-image
-just --justfile rust/justfile api-model instance 2
-```
-
-将模型目录传给冒烟测试。测试会在运行时挂载 ONNX，确认 GPU 空闲，再与 hmbb 预期掩码比较。通过条件为 mIoU > 0.9。
-
-```bash
-just rust-runtime-smoke "$SEGGPT_WORKSPACE/output/i39/models"
-```
-
-结果见 [Rust 运行镜像测量](rust-runtime.md)。
 
 ## 测试
 

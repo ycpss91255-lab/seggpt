@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Rust**：撤回 #46、#47、#49–#53、#55 的 Rust 相關合併，檔案回到 #29（`30c0967`）的狀態；Rust 版改由 [ycpss91255-lab/seggpt-rs](https://github.com/ycpss91255-lab/seggpt-rs) 維護，四語 README 加上指向連結（#58）。
 - `docker/.github/workflows/base-version-monitor.yaml`：base 升級時產生在子目錄，GitHub 只讀 repo 根目錄的 workflow，從不執行。
 
 ### Added
